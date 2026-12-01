@@ -125,7 +125,7 @@ export const PartDossier: React.FC<PartDossierProps> = ({
           className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 py-2 px-3 rounded bg-black hover:bg-zinc-800 text-white text-xs font-medium shadow-sm transition-colors"
         >
           <BookOpen className="w-3.5 h-3.5" />
-          <span>Ask AI Tutor</span>
+          <span>Ask Clinical Tutor</span>
         </button>
         <button
           onClick={onPracticeMCQ}

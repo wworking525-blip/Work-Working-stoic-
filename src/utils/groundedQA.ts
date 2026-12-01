@@ -126,11 +126,11 @@ export function answerGroundedQuestionLocally(material: string, question: string
   // Check if query is completely absent from the material
   if (matchingSentences.length === 0 || (keywords.length > 2 && matchingSentences[0].score < 2)) {
     return {
-      answer: `This question cannot be answered from the provided study material. The uploaded text does not contain information regarding "${cleanQuestion}".\n\nUnder strict STOIC grounding rules, the AI tutor only provides facts, explanations, and mechanisms explicitly documented in your uploaded material and will not extrapolate external clinical assumptions.`,
+      answer: `This question cannot be answered from the provided study material. The uploaded text does not contain information regarding "${cleanQuestion}".\n\nUnder strict STOIC grounding rules, the Clinical Tutor only provides facts, explanations, and mechanisms explicitly documented in your uploaded material and will not extrapolate external clinical assumptions.`,
       canBeAnswered: false,
       unansweredReason: `The uploaded text lacks coverage of key terms: ${keywords.join(', ')}.`,
       citations: [],
-      keyTakeaway: 'The AI will not guess or extrapolate beyond your uploaded text.',
+      keyTakeaway: 'STOIC Clinical Tutor will not guess or extrapolate beyond your uploaded text.',
     };
   }
 

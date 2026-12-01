@@ -15,6 +15,25 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname ?? __dirname, '.'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('/node_modules/three/') || id.includes('/node_modules/three-mesh-bvh/')) {
+              return 'three-vendor';
+            }
+            if (id.includes('/node_modules/firebase/') || id.includes('/node_modules/@firebase/')) {
+              return 'firebase-vendor';
+            }
+            if (id.includes('/node_modules/lucide-react/')) {
+              return 'ui-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useMemo, useCallback, Suspense, lazy } from 'react';
 import { ANATOMICAL_SYSTEMS, AnatomySystem, AnatomyPartDef } from '../utils/anatomyData';
 import {
   ZAnatomySearchEntry,
@@ -11,7 +11,10 @@ import {
   AnatomicalLayerKey,
   ReproductiveMode,
 } from './AnatomyCanvas3D';
-import { MuscularAtlas3D } from './MuscularAtlas3D';
+
+const MuscularAtlas3D = lazy(() =>
+  import('./MuscularAtlas3D').then((m) => ({ default: m.MuscularAtlas3D }))
+);
 import {
   BookOpen,
   Box,
@@ -63,6 +66,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
 }) => {
   const canvasRef = useRef<AnatomyCanvas3DHandle | null>(null);
   const explodeBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const explodeSliderRef = useRef<HTMLInputElement | null>(null);
 
   const [atlasEngine, setAtlasEngine] = useState<AtlasEngineMode>('z-anatomy');
   const [selectedPart, setSelectedPart] = useState<AnatomyPartDef | null>(null);
@@ -73,7 +77,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   const [reproductiveMode, setReproductiveMode] = useState<ReproductiveMode>('male');
   const [activeClinicalSysId, setActiveClinicalSysId] = useState<string>(system.id);
   const [statusMessage, setStatusMessage] = useState<string>(
-    'Initializing Z-Anatomy open-source 3D atlas...'
+    'Initializing 3D anatomical atlas...'
   );
 
   // Z-Anatomy structure search
@@ -101,13 +105,21 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
     setActiveLayers((prev) => (prev[layerKey] ? prev : { ...prev, [layerKey]: true }));
   }, []);
 
+  const applyExplodePreset = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(1, val));
+    if (explodeSliderRef.current) explodeSliderRef.current.value = String(clamped);
+    if (explodeBadgeRef.current) {
+      explodeBadgeRef.current.textContent = `${Math.round(clamped * 100)}%`;
+    }
+    canvasRef.current?.setExplodedLevel(clamped);
+    setExplodedProgress(clamped);
+  }, []);
+
   const handleShowCompleteBody = () => {
     setActiveLayers(DEFAULT_ACTIVE_LAYERS);
     setShowFascia(false);
     setIsolatedPartId(null);
-    setExplodedProgress(0);
-    if (explodeBadgeRef.current) explodeBadgeRef.current.textContent = '0%';
-    canvasRef.current?.setExplodedLevel(0);
+    applyExplodePreset(0);
     setSelectedPart(null);
     setSearchQuery('');
     canvasRef.current?.resetView();
@@ -230,7 +242,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-black text-white text-[10px] font-mono uppercase tracking-wider">
               <Box className="w-3 h-3" />
-              <span>Z-Anatomy + Anatomy Atlas 3D</span>
+              <span>3D Human Anatomy Atlas</span>
             </div>
             {/* Engine Switcher */}
             <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 border border-zinc-200 text-[11px] font-semibold">
@@ -266,8 +278,8 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
           </h1>
           <p className="text-[11px] sm:text-xs text-zinc-600 max-w-2xl leading-snug">
             {atlasEngine === 'z-anatomy'
-              ? 'Full 7-system Z-Anatomy models (CC BY-SA 4.0) with fast X-Ray pooling, smooth Exploded View & Male/Female pelvic anatomy.'
-              : 'Cloned from SirwanAfifi/anatomy-atlas: 126 sculpted muscle subdivisions with 2K fibre maps, joint landmarks, and local Exercise Library.'}
+              ? 'Full 7-system 3D human anatomy with X-Ray transparency, Exploded View & Male/Female pelvic anatomy.'
+              : 'High-resolution 3D muscular anatomy: 126 sculpted muscle subdivisions with muscle fibre maps, joint landmarks, and Exercise Library.'}
           </p>
         </div>
 
@@ -285,7 +297,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               className="px-3.5 py-2 rounded bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Ask AI Tutor about {selectedPart.name}</span>
+              <span>Ask Clinical Tutor about {selectedPart.name}</span>
             </button>
           ) : (
             <button
@@ -299,7 +311,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               className="px-3.5 py-2 rounded bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Ask AI Tutor</span>
+              <span>Ask Clinical Tutor</span>
             </button>
           )}
 
@@ -328,9 +340,17 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
         </div>
       </div>
 
-      {/* Mode 2: Muscular & Exercise Atlas (SirwanAfifi/anatomy-atlas) */}
+      {/* Mode 2: Muscular & Exercise Atlas */}
       {atlasEngine === 'muscular-atlas' ? (
-        <MuscularAtlas3D onAskTutorWithTopic={onAskTutorWithTopic} />
+        <Suspense
+          fallback={
+            <div className="h-[460px] rounded-xl bg-[#0c1210] border border-zinc-800 flex items-center justify-center text-xs font-mono text-emerald-300">
+              Loading 3D Muscular Atlas...
+            </div>
+          }
+        >
+          <MuscularAtlas3D onAskTutorWithTopic={onAskTutorWithTopic} />
+        </Suspense>
       ) : (
         <>
           {/* Clinical Systems Selector Bar */}
@@ -387,7 +407,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 {/* Z-Anatomy Structure Search & Focus */}
                 <div className="relative space-y-1.5 border-b border-zinc-100 pb-3">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-base font-extrabold text-zinc-900">Z-Anatomy 3D Atlas</h2>
+                    <h2 className="text-base font-extrabold text-zinc-900">Full-Body 3D Atlas</h2>
                     <span className="text-[10px] font-mono text-zinc-500">
                       {catalog.length > 0 ? `${catalog.length.toLocaleString()} structures` : 'Loading index'}
                     </span>
@@ -405,8 +425,8 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         setSearchQuery(e.target.value);
                         setSearchFocused(true);
                       }}
-                      placeholder="Search Z-Anatomy (e.g. Uterus, Femur)..."
-                      aria-label="Search Z-Anatomy structures"
+                      placeholder="Search structures (e.g. Uterus, Femur)..."
+                      aria-label="Search anatomy structures"
                       className="w-full pl-8 pr-7 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-black text-zinc-900 placeholder:text-zinc-400"
                     />
                     {searchQuery && (
@@ -541,7 +561,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2"
                         >
-                          <span>Read Z-Anatomy Reference</span>
+                          <span>Read Anatomical Reference</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
@@ -719,18 +739,20 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                     </button>
                   </div>
 
-                  {/* Imperative 60fps Exploded Separation Slider */}
-                  <div className="space-y-1 pt-1">
+                  {/* Imperative 60fps Exploded Separation Slider (commits React state only on release) */}
+                  <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700">
                       <span>Exploded Separation:</span>
                       <span
                         ref={explodeBadgeRef}
+                        data-testid="explode-badge"
                         className="font-mono bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200"
                       >
                         {Math.round(explodedProgress * 100)}%
                       </span>
                     </div>
                     <input
+                      ref={explodeSliderRef}
                       type="range"
                       min="0"
                       max="1"
@@ -743,10 +765,40 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         }
                         canvasRef.current?.setExplodedLevel(val);
                       }}
-                      onChange={(e) => setExplodedProgress(parseFloat(e.target.value))}
+                      onPointerUp={(e) =>
+                        setExplodedProgress(parseFloat((e.currentTarget as HTMLInputElement).value))
+                      }
+                      onTouchEnd={(e) =>
+                        setExplodedProgress(parseFloat((e.currentTarget as HTMLInputElement).value))
+                      }
+                      onKeyUp={(e) =>
+                        setExplodedProgress(parseFloat((e.currentTarget as HTMLInputElement).value))
+                      }
+                      onBlur={(e) =>
+                        setExplodedProgress(parseFloat((e.currentTarget as HTMLInputElement).value))
+                      }
                       aria-label="Exploded anatomical separation"
                       className="w-full accent-black cursor-pointer h-1.5 bg-zinc-200 rounded-lg"
                     />
+                    <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold">
+                      {[0, 0.35, 0.7, 1].map((preset) => {
+                        const isActive = Math.abs(explodedProgress - preset) < 0.04;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => applyExplodePreset(preset)}
+                            className={`py-1 rounded border transition-colors ${
+                              isActive
+                                ? 'bg-black text-white border-black'
+                                : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                            }`}
+                          >
+                            {Math.round(preset * 100)}%
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Render Modes */}
@@ -800,7 +852,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               >
                 <div>{statusMessage}</div>
                 <div className="text-[10px] text-zinc-400">
-                  Models &amp; Atlas: github.com/Z-Anatomy &amp; SirwanAfifi/anatomy-atlas (CC BY-SA 4.0)
+                  Full-Body 7-System &amp; Muscular 3D Atlas
                 </div>
               </div>
             </aside>

@@ -153,7 +153,7 @@ const EXERCISE_MAPPINGS: Record<string, { primary: string[]; secondary: string[]
   tibialis: {
     primary: [],
     secondary: [],
-    note: 'No exercises in the Free Exercise DB dataset are explicitly tagged for tibialis anterior.',
+    note: 'No exercises in the exercise library are explicitly tagged for tibialis anterior.',
   },
   calves: { primary: ['calves'], secondary: ['calves', 'soleus'] },
 };

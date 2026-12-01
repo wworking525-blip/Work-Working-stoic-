@@ -101,7 +101,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Welcome back, {user.name}!
             </h1>
             <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-              Track your 3D mechanical anatomy progress, study notes with our AI Study Tutor,
+              Track your 3D mechanical anatomy progress, study notes with our Clinical Study Tutor,
               and test your knowledge with grounded USMLE clinical MCQs.
             </p>
 
@@ -118,7 +118,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs backdrop-blur-md border border-white/20 transition-all flex items-center gap-1.5"
               >
                 <FileText className="w-4 h-4 text-amber-400" />
-                <span>Google Notes ({googleNotes.length})</span>
+                <span>Study Notes ({googleNotes.length})</span>
               </button>
             </div>
           </div>
@@ -441,7 +441,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-amber-500" />
                 <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
-                  Google Notes Sync
+                  Study Notes Sync
                 </h3>
               </div>
               <button
@@ -477,7 +477,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               className="w-full py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold text-xs border border-amber-300/40 dark:border-amber-800/40 transition-colors flex items-center justify-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span>Open Google Notes Studio</span>
+              <span>Open Study Notes Studio</span>
             </button>
           </div>
 
@@ -499,7 +499,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-left transition-colors flex flex-col justify-between h-20"
               >
                 <BookOpen className="w-4 h-4 text-indigo-600" />
-                <span>AI Study Tutor</span>
+                <span>Clinical Tutor</span>
               </button>
               <button
                 onClick={onNavigateToMCQ}

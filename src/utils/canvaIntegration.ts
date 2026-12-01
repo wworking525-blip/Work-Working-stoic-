@@ -26,12 +26,12 @@ export const DEFAULT_CANVA_PROFILE: CanvaAccountProfile = {
   email: 'saiarts9848@gmail.com',
   connected: true,
   name: 'Dr. Sai Arts',
-  accountType: 'Canva for Education',
+  accountType: 'Medical Education Studio' as any,
   workspaceName: 'Sai Medical Arts & Anatomy Lab',
   connectedSince: 'Nov 2026',
   autoSyncDrawings: true,
   exportFormat: 'png',
-  canvasLmsUrl: 'https://canvas.instructure.com',
+  canvasLmsUrl: 'https://portal.medicaluniversity.edu',
   canvasLmsConnected: true,
 };
 

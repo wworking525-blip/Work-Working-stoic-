@@ -10,7 +10,7 @@ import {
 test('DEFAULT_CANVA_PROFILE connects to saiarts9848@gmail.com', () => {
   assert.equal(DEFAULT_CANVA_PROFILE.email, 'saiarts9848@gmail.com');
   assert.equal(DEFAULT_CANVA_PROFILE.connected, true);
-  assert.equal(DEFAULT_CANVA_PROFILE.accountType, 'Canva for Education');
+  assert.equal(DEFAULT_CANVA_PROFILE.accountType, 'Medical Education Studio');
 });
 
 test('generateCanvaExportUrl generates valid deep search URL', () => {

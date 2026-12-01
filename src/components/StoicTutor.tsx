@@ -501,13 +501,13 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-zinc-200 pb-5">
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-black text-white text-[11px] font-mono uppercase tracking-wider mb-2">
-            STOIC AI Tutor
+            STOIC Clinical Tutor
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900">
             Strict Grounded Study Material Tutor
           </h1>
           <p className="text-sm text-zinc-600 mt-1">
-            Upload text or PDF materials. STOIC AI answers strictly using facts from your material and cites exact source quotes.
+            Upload text or PDF materials. STOIC Clinical Tutor answers strictly using facts from your material and cites exact source quotes.
           </p>
         </div>
 
@@ -598,20 +598,20 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 type="button"
                 onClick={() => setShowCommunityModal(true)}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-amber-300 bg-amber-50/80 hover:bg-amber-100 text-amber-950 text-xs font-semibold transition-colors shadow-2xs"
-                title="Browse top-voted Reddit r/step1 and 100 Anatomy Concepts mnemonics"
+                title="Browse high-yield anatomy concepts and board mnemonics"
               >
                 <Flame className="w-3.5 h-3.5 text-amber-600" />
-                <span>Reddit & Mnemonics</span>
+                <span>Study Mnemonics</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowCrawlerModal(true)}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-blue-300 bg-blue-50/80 hover:bg-blue-100 text-blue-950 text-xs font-semibold transition-colors shadow-2xs"
-                title="Firecrawl-compatible HTML to clean Markdown transformer"
+                title="HTML to clean Markdown study article transformer"
               >
                 <Globe className="w-3.5 h-3.5 text-blue-600" />
-                <span>Firecrawl Ingest</span>
+                <span>Web Article Ingest</span>
               </button>
 
               <button
@@ -787,7 +787,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                     <div className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
                       <span>Video Generator:</span>
                       <span className="font-mono text-[11px] bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">
-                        {currentStoryboard.generationModel || 'Veo Multimodal Engine'}
+                        {currentStoryboard.generationModel || 'STOIC 3D Video Engine'}
                       </span>
                     </div>
                     <div className="text-[11px] text-zinc-500">
@@ -802,9 +802,9 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                     onChange={(e) => setSelectedVideoModel(e.target.value)}
                     className="text-xs bg-zinc-50 border border-zinc-300 rounded px-2.5 py-1.5 text-zinc-700 font-mono focus:outline-none focus:border-rose-500"
                   >
-                    <option value="veo-2.0-generate-001">Veo 2.0 Video Engine</option>
-                    <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
-                    <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+                    <option value="veo-2.0-generate-001">Cinematic 3D Video Engine</option>
+                    <option value="gemini-3.8-flash">Fast Clinical Synthesis</option>
+                    <option value="gemini-2.0-flash">Standard Clinical Synthesis</option>
                   </select>
 
                   <button
@@ -904,7 +904,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                   className="px-5 py-2.5 rounded bg-black text-white text-xs font-medium hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5 shrink-0"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>{loading ? 'Consulting Material...' : 'Ask AI'}</span>
+                  <span>{loading ? 'Consulting Material...' : 'Ask Tutor'}</span>
                 </button>
               </div>
 
@@ -912,7 +912,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
               <div className="flex items-start gap-2 p-2.5 bg-zinc-50 border border-zinc-200 rounded text-[11px] text-zinc-600 leading-relaxed">
                 <Sparkles className="w-3.5 h-3.5 text-zinc-900 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Strict Grounding Guarantee:</strong> The AI tutor answers strictly from the provided text and provides exact source citations. If your question cannot be answered from the text, it will state that explicitly.
+                  <strong>Strict Grounding Guarantee:</strong> The Clinical Tutor answers strictly from the provided text and provides exact source citations. If your question cannot be answered from the text, it will state that explicitly.
                 </span>
               </div>
             </div>
@@ -1182,13 +1182,13 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-                    <span>Reddit r/step1 &amp; 100 Anatomy Concepts Mnemonics</span>
+                    <span>High-Yield Anatomy Concepts &amp; Mnemonics</span>
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
-                      Top Voted
+                      Top Rated
                     </span>
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    High-yield consensus mnemonics and clinical traps from medical student communities (r/step1, r/medicalschool).
+                    High-yield consensus mnemonics and clinical traps for medical board preparation.
                   </p>
                 </div>
               </div>
@@ -1243,10 +1243,10 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                         {item.system}
                       </span>
                       <span className="text-zinc-400 text-xs">•</span>
-                      <span className="text-xs text-zinc-500 font-medium">{item.redditSource}</span>
+                      <span className="text-xs text-zinc-500 font-medium">{item.boardYield}</span>
                       <span className="text-zinc-400 text-xs">•</span>
                       <span className="text-[10px] text-amber-800 bg-amber-100/60 px-1.5 py-0.2 rounded font-mono">
-                        ▲ {item.upvotesEstimate.toLocaleString()} upvotes
+                        ▲ {item.upvotesEstimate.toLocaleString()} votes
                       </span>
                     </div>
                     <h4 className="text-sm font-bold text-zinc-900">{item.topic}</h4>
@@ -1297,13 +1297,13 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-zinc-900 flex items-center gap-2">
-                    <span>Firecrawl Web &amp; Reddit Ingestion</span>
+                    <span>Web Study Article Ingestion</span>
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 border border-blue-200">
                       HTML ➔ Markdown
                     </span>
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    Crawl web study articles or Reddit threads and transform them into clean semantic Markdown.
+                    Ingest web study articles and transform them into clean semantic Markdown.
                   </p>
                 </div>
               </div>
@@ -1318,13 +1318,13 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
             <div className="p-4 space-y-4 overflow-y-auto">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-700">Target Study URL / Reddit Thread:</label>
+                <label className="text-xs font-semibold text-zinc-700">Target Study URL:</label>
                 <div className="flex gap-2">
                   <input
                     type="url"
                     value={crawlerUrl}
                     onChange={(e) => setCrawlerUrl(e.target.value)}
-                    placeholder="https://en.wikipedia.org/wiki/Brachial_plexus or https://www.reddit.com/r/step1/..."
+                    placeholder="https://en.wikipedia.org/wiki/Brachial_plexus"
                     className="flex-1 px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded text-zinc-900 focus:outline-none focus:ring-1 focus:ring-black"
                   />
                   <button

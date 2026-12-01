@@ -63,19 +63,19 @@ export const FrontHub: React.FC<FrontHubProps> = ({
   const coreFeatures = [
     {
       id: 'adaptive',
-      title: 'Adaptive KI Learning',
-      category: 'Mastery & Difficulty Steered KI',
+      title: 'Adaptive Study Learning',
+      category: 'Mastery & Difficulty Calibration',
       description:
         'Continuous performance calibration, Bayesian mastery smoothing, reviewer-approved document provenance, and 3D review recommendations.',
-      badge: 'KI Learning Engine',
-      actionLabel: 'Launch Adaptive KI',
+      badge: 'Adaptive Learning Engine',
+      actionLabel: 'Launch Adaptive Study',
       onAction: () => handleNav('adaptive'),
       icon: Sparkles,
     },
     {
       id: 'anatomy',
       title: '3D Human Anatomy Engine',
-      category: 'Three.js Spatial Engine',
+      category: '3D Spatial Engine',
       description:
         'Deconstruct and assemble the complete human anatomical matrix. Inspect 26 knolled parts, muscular actuators, cardiac chambers, and biomechanical lever arms.',
       badge: 'Interactive 3D Engine',
@@ -88,9 +88,9 @@ export const FrontHub: React.FC<FrontHubProps> = ({
       title: 'STOIC Grounded Tutor',
       category: 'Strict Evidence Grounding',
       description:
-        'Upload study materials (PDFs, text). STOIC AI answers questions strictly from your content with exact source citations and explicit refusal if content is missing.',
+        'Upload study materials (PDFs, text). STOIC Clinical Tutor answers questions strictly from your content with exact source citations and explicit refusal if content is missing.',
       badge: 'PDF Upload & Citations',
-      actionLabel: 'Open AI Tutor',
+      actionLabel: 'Open Clinical Tutor',
       onAction: onNavigateToTutor,
       icon: BookOpen,
     },
@@ -118,11 +118,11 @@ export const FrontHub: React.FC<FrontHubProps> = ({
     },
     {
       id: 'canvas',
-      title: 'Canva & Medical Whiteboard',
+      title: 'Medical Whiteboard & Diagram Studio',
       category: 'Interactive Drawing Studio',
       description:
-        'Sketch and annotate directly over 3D anatomical models, trace arterial trees, and export high-res diagrams to your connected Canva account (saiarts9848@gmail.com).',
-      badge: 'Canva Connected',
+        'Sketch and annotate directly over 3D anatomical models, trace arterial trees, and export high-resolution diagrams to your connected study workspace (saiarts9848@gmail.com).',
+      badge: 'Workspace Connected',
       actionLabel: 'Launch Study Canvas',
       onAction: onNavigateToCanvas || (() => handleNav('canvas')),
       icon: Palette,
@@ -142,7 +142,7 @@ export const FrontHub: React.FC<FrontHubProps> = ({
 
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-600">
             <span className="w-2 h-2 rounded-full bg-black animate-pulse" />
-            <span>Database: Firestore Synced</span>
+            <span>Database: Cloud Synced</span>
           </div>
         </div>
 
@@ -151,7 +151,7 @@ export const FrontHub: React.FC<FrontHubProps> = ({
         </h1>
 
         <p className="text-sm sm:text-base text-zinc-600 max-w-3xl leading-relaxed">
-          A minimalist platform engineered for medical students and clinicians. Study with strict source-cited AI tutoring, interactive 3D anatomical deconstruction, high-yield board question simulators, and real-time PubMed literature.
+          A minimalist platform engineered for medical students and clinicians. Study with strict source-cited clinical tutoring, interactive 3D anatomical deconstruction, high-yield board question simulators, and real-time PubMed literature.
         </p>
 
         {/* Quick System Context Selector */}
@@ -264,7 +264,7 @@ export const FrontHub: React.FC<FrontHubProps> = ({
             Active Cloud
           </div>
           <p className="text-[11px] text-zinc-500 leading-snug">
-            Cloud Firestore stores your notes, quiz records, and study bookmarks persistently.
+            Cloud database stores your notes, quiz records, and study bookmarks persistently.
           </p>
         </div>
       </div>

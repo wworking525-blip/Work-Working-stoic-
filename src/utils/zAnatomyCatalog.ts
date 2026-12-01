@@ -312,7 +312,7 @@ export function lookupZAnatomyMetadata(
 
   const description =
     summary ||
-    `${displayName} is an anatomical structure of the Z-Anatomy ${resolvedSystem} atlas, registered with surrounding musculoskeletal and neurovascular landmarks.`;
+    `${displayName} is an anatomical structure of the ${resolvedSystem} system, registered with surrounding musculoskeletal and neurovascular landmarks.`;
 
   return {
     rawName: meshName,

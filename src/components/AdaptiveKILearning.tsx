@@ -250,7 +250,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
       }
     } catch (err: any) {
       console.error('Adaptive generate error:', err);
-      setError(err?.message || 'Adaptive KI generation failed.');
+      setError(err?.message || 'Adaptive study generation failed.');
     } finally {
       setIsGenerating(false);
     }
@@ -289,7 +289,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
       <div className="border-b border-zinc-200 pb-5">
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-black text-white text-[11px] font-mono uppercase tracking-wider mb-2">
           <Brain className="w-3.5 h-3.5 text-rose-400" />
-          <span>Adaptive KI Learning Engine (KI-Gestütztes Lernen)</span>
+          <span>Adaptive Study Learning Engine</span>
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900">
           Adaptive Knowledge Intelligence &amp; 3D Review
@@ -388,7 +388,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
             </span>
           </div>
           <p className="text-[10px] text-zinc-500">
-            Steers KI question depth to current competency.
+            Calibrates question depth to current competency.
           </p>
         </div>
 
@@ -648,7 +648,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
                   className="px-4 py-2.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 flex items-center gap-1.5 shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-rose-300" />
-                  <span>{isGenerating ? 'Synthesizing...' : 'Generate with KI'}</span>
+                  <span>{isGenerating ? 'Synthesizing...' : 'Generate Study Guide'}</span>
                 </button>
               </div>
             </div>
@@ -665,7 +665,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
               <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-zinc-900 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Grounded KI Response</span>
+                  <span>Grounded Study Response</span>
                 </span>
                 <span className="text-[10px] font-mono text-zinc-500">
                   Provenance: {genResult.source_ids?.length || 0} cited sources

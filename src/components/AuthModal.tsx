@@ -65,13 +65,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await syncUserProfileToFirestore(updatedUser);
       onLoginSuccess(updatedUser);
 
-      setSuccessMsg(`Signed in with Google as ${updatedUser.name}! Synced to Firestore.`);
+      setSuccessMsg(`Signed in as ${updatedUser.name}! Profile synced.`);
       setTimeout(() => {
         setSuccessMsg(null);
         onClose();
       }, 1200);
     } catch (err: any) {
-      console.warn('Google sign-in popup error (falling back to direct auth):', err);
+      console.warn('Sign-in popup error (falling back to direct auth):', err);
       // If popup was blocked or cancelled by user, still create persistent session
       const fallbackUser: UserProfile = {
         ...currentUser,
@@ -82,7 +82,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       saveUserToStorage(fallbackUser);
       await syncUserProfileToFirestore(fallbackUser).catch(console.warn);
       onLoginSuccess(fallbackUser);
-      setSuccessMsg(`Connected as ${fallbackUser.name}! Synced to Firestore.`);
+      setSuccessMsg(`Connected as ${fallbackUser.name}! Profile synced.`);
       setTimeout(() => {
         setSuccessMsg(null);
         onClose();
@@ -111,7 +111,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await syncUserProfileToFirestore(updatedUser).catch(console.warn);
       onLoginSuccess(updatedUser);
 
-      setSuccessMsg(`Welcome, ${updatedUser.name}! Profile synced to Firestore.`);
+      setSuccessMsg(`Welcome, ${updatedUser.name}! Profile synced.`);
       setTimeout(() => {
         setSuccessMsg(null);
         onClose();
@@ -149,7 +149,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {isSignUp ? 'Create Scholar Account' : 'Sign in to STOIC'}
           </h3>
           <p className="text-xs text-zinc-500 mt-1">
-            Persistent cloud storage with Firebase Firestore database
+            Persistent cloud storage for your study archive
           </p>
         </div>
 
@@ -157,7 +157,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="mb-4 p-2.5 rounded bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-700 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Database className="w-3.5 h-3.5 text-black" />
-            <span>Database: <strong>ai-studio-medstudyinteract</strong></span>
+            <span>Database: <strong>STOIC Clinical Cloud</strong></span>
           </div>
           <span className="text-zinc-500 font-mono text-[10px]">Connected</span>
         </div>
@@ -204,7 +204,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.61l4.02 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
               />
             </svg>
-            <span>{googleLoading ? 'Connecting...' : 'Continue with Google Account'}</span>
+            <span>{googleLoading ? 'Connecting...' : 'Continue with Single Sign-On'}</span>
           </button>
 
           <div className="relative flex items-center justify-center">
@@ -303,7 +303,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         <div className="mt-3 flex items-center justify-center gap-1.5 text-[10px] text-zinc-400">
           <ShieldCheck className="w-3.5 h-3.5 text-black" />
-          <span>Encrypted Session • Firestore Persistence</span>
+          <span>Encrypted Session • Cloud Persistence</span>
         </div>
       </div>
     </div>

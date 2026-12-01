@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Search,
   Menu,
@@ -45,18 +45,23 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredSystems = ANATOMICAL_SYSTEMS.filter(
-    (s) =>
-      s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      s.shortSummary.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      s.parts.some((p) => p.name.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredSystems = useMemo(() => {
+    if (!searchOpen) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return ANATOMICAL_SYSTEMS;
+    return ANATOMICAL_SYSTEMS.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.shortSummary.toLowerCase().includes(q) ||
+        s.parts.some((p) => p.name.toLowerCase().includes(q))
+    );
+  }, [searchOpen, searchQuery]);
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
     { id: 'front', label: 'Home', icon: <Layers className="w-3.5 h-3.5" /> },
     { id: 'anatomy', label: '3D Anatomy', icon: <Box className="w-3.5 h-3.5" /> },
-    { id: 'adaptive', label: 'Adaptive KI', icon: <Sparkles className="w-3.5 h-3.5 text-rose-500" /> },
-    { id: 'tutor', label: 'AI Tutor', icon: <BookOpen className="w-3.5 h-3.5" /> },
+    { id: 'adaptive', label: 'Adaptive Study', icon: <Sparkles className="w-3.5 h-3.5 text-rose-500" /> },
+    { id: 'tutor', label: 'Clinical Tutor', icon: <BookOpen className="w-3.5 h-3.5" /> },
     { id: 'mcq', label: 'MCQs', icon: <HelpCircle className="w-3.5 h-3.5" /> },
     { id: 'papers', label: 'PubMed', icon: <FileText className="w-3.5 h-3.5" /> },
     { id: 'canvas', label: 'Study Canvas', icon: <Palette className="w-3.5 h-3.5" /> },
@@ -121,25 +126,25 @@ export const Navbar: React.FC<NavbarProps> = ({
               </kbd>
             </button>
 
-            {/* Connected Canva Account Button */}
+            {/* Connected Studio Hub Button */}
             {onOpenCanva && (
               <button
                 onClick={onOpenCanva}
                 className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-cyan-200 bg-cyan-50/80 text-cyan-950 hover:bg-cyan-100 hover:border-cyan-400 text-xs font-semibold transition-all shadow-2xs"
-                title="Connected Canva Account (saiarts9848@gmail.com)"
+                title="Connected Design Studio Account (saiarts9848@gmail.com)"
               >
                 <div className="w-4 h-4 rounded bg-gradient-to-tr from-cyan-500 via-teal-500 to-indigo-600 flex items-center justify-center text-[9px] font-black text-white shadow-xs">
-                  C
+                  S
                 </div>
-                <span>Canva Hub</span>
+                <span>Design Hub</span>
               </button>
             )}
 
-            {/* Google Notes Button */}
+            {/* Study Notes Button */}
             <button
               onClick={onOpenGoogleNotes}
               className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-200 text-zinc-700 text-xs font-medium hover:border-black hover:bg-zinc-50 transition-colors"
-              title="Open Google Notes & Keep Sync"
+              title="Open Study Notes & Sync"
             >
               <FileText className="w-3.5 h-3.5 text-zinc-900" />
               <span>Notes</span>

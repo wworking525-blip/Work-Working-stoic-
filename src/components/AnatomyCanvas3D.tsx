@@ -6,6 +6,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { AnatomyPartDef, AnatomySystem } from '../utils/anatomyData';
 import { createSafeWebGLRenderer } from '../utils/webglSafe';
+import { computeExplodeVector } from '../utils/explodeMath';
 import {
   ZAnatomyLexiconEntry,
   ZAnatomySearchEntry,
@@ -77,6 +78,7 @@ interface ExplodeCacheEntry {
   dx: number;
   dy: number;
   dz: number;
+  lastFactor: number;
 }
 
 const LAYER_CONFIGS: {
@@ -94,9 +96,42 @@ const LAYER_CONFIGS: {
   { id: 'joints', zSystem: 'joints', name: 'Joints & Ligaments', file: '/models/joints.glb' },
 ];
 
-// Calibrated to Z-Anatomy Blender world coordinates (Y spans -0.22m plantar to +1.67m cranial vertex)
+// Calibrated to world coordinates (Y spans -0.22m plantar to +1.67m cranial vertex)
 const DEFAULT_BODY_CENTER = new THREE.Vector3(0, 0.74, 0);
 const DEFAULT_CAMERA_DIST = 3.15;
+
+interface CachedDictionaries {
+  defs: Record<string, string>;
+  lex: Record<string, ZAnatomyLexiconEntry>;
+  sys: Record<string, string[]>;
+  catalog: ZAnatomySearchEntry[];
+}
+let cachedDictionariesPromise: Promise<CachedDictionaries | null> | null = null;
+
+function loadAnatomyDictionariesOnce(): Promise<CachedDictionaries | null> {
+  if (!cachedDictionariesPromise) {
+    cachedDictionariesPromise = Promise.all([
+      fetch('/data/definitions.json'),
+      fetch('/data/lexicon.json'),
+      fetch('/data/systems.json'),
+    ])
+      .then(async ([defsRes, lexRes, sysRes]) => {
+        if (!defsRes.ok || !lexRes.ok || !sysRes.ok) return null;
+        const [defs, lex, sys] = await Promise.all([
+          defsRes.json(),
+          lexRes.json(),
+          sysRes.json(),
+        ]);
+        const catalog = buildSearchableCatalog(sys, lex);
+        return { defs, lex, sys, catalog };
+      })
+      .catch(() => {
+        cachedDictionariesPromise = null;
+        return null;
+      });
+  }
+  return cachedDictionariesPromise;
+}
 
 const XRAY_LAYER_SETTINGS: Record<AnatomicalLayerKey, { color: number; opacity: number }> = {
   muscles: { color: 0x38bdf8, opacity: 0.13 },
@@ -118,12 +153,7 @@ const WIREFRAME_LAYER_COLORS: Record<AnatomicalLayerKey, number> = {
   lymphatic: 0x10b981,
 };
 
-function getExplodeMultiplier(layerId: AnatomicalLayerKey): number {
-  if (layerId === 'muscles') return 1.55;
-  if (layerId === 'lymphatic') return 1.15;
-  if (layerId === 'organs') return 0.95;
-  return 0.5;
-}
+
 
 /**
  * Builds an anatomically positioned 3D Female Reproductive Pelvic Assembly
@@ -306,6 +336,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     const explodeCacheRef = useRef<ExplodeCacheEntry[]>([]);
     const explodeRafRef = useRef<number | null>(null);
     const pendingExplodeRef = useRef<number>(explodedProgress);
+    const lastAppliedExplodeRef = useRef<number>(-1);
     const xrayMaterialsRef = useRef<Map<AnatomicalLayerKey, THREE.MeshLambertMaterial>>(new Map());
     const xraySelectedMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
     const wireframeMaterialsRef = useRef<Map<AnatomicalLayerKey, THREE.MeshBasicMaterial>>(new Map());
@@ -334,6 +365,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     showFasciaRef.current = showFascia;
     const reproductiveModeRef = useRef<ReproductiveMode>(reproductiveMode);
     reproductiveModeRef.current = reproductiveMode;
+    const renderModeRef = useRef(renderMode);
+    renderModeRef.current = renderMode;
     const onCatalogReadyRef = useRef(onCatalogReady);
     onCatalogReadyRef.current = onCatalogReady;
     const onEnsureLayerVisibleRef = useRef(onEnsureLayerVisible);
@@ -345,34 +378,16 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       requestRenderImplRef.current();
     }, []);
 
-    // Load Z-Anatomy medical dictionaries once on mount
+    // Load medical dictionaries once via singleton cache
     useEffect(() => {
       let isMounted = true;
-      async function loadDictionaries() {
-        try {
-          const [defsRes, lexRes, sysRes] = await Promise.all([
-            fetch('/data/definitions.json'),
-            fetch('/data/lexicon.json'),
-            fetch('/data/systems.json'),
-          ]);
-          if (defsRes.ok && lexRes.ok && sysRes.ok) {
-            const [defs, lex, sys] = await Promise.all([
-              defsRes.json(),
-              lexRes.json(),
-              sysRes.json(),
-            ]);
-            if (!isMounted) return;
-            definitionsRef.current = defs;
-            lexiconRef.current = lex;
-            systemsMapRef.current = sys;
-            const catalog = buildSearchableCatalog(sys, lex);
-            onCatalogReadyRef.current?.(catalog);
-          }
-        } catch (err) {
-          console.warn('Could not load Z-Anatomy dictionaries:', err);
-        }
-      }
-      loadDictionaries();
+      loadAnatomyDictionariesOnce().then((result) => {
+        if (!isMounted || !result) return;
+        definitionsRef.current = result.defs;
+        lexiconRef.current = result.lex;
+        systemsMapRef.current = result.sys;
+        onCatalogReadyRef.current?.(result.catalog);
+      });
       return () => {
         isMounted = false;
       };
@@ -553,7 +568,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           position: [0, 0, 0],
           scale: [1, 1, 1],
           explosionDir: [0, 0, 0],
-          mechanicalRole: `Z-Anatomy ${meta.system.toUpperCase()} structure (${layerId} layer).`,
+          mechanicalRole: `${meta.system.toUpperCase()} anatomical structure (${layerId} layer).`,
           description: meta.description,
           highYieldFact: meta.highYieldFact,
           wikipediaUrl: meta.wikipediaUrl,
@@ -580,15 +595,25 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       );
     }, []);
 
-    // Zero-allocation scalar explosion updater coalesced onto RAF
+    // Visibility-culled, delta-skipped scalar explosion updater coalesced onto RAF
     const applyExplodedImmediate = useCallback(
-      (progress: number) => {
+      (progress: number, syncNewlyVisible = false) => {
+        const clamped = Math.max(0, Math.min(1, progress));
+        if (!syncNewlyVisible && Math.abs(lastAppliedExplodeRef.current - clamped) < 0.0005) {
+          return;
+        }
+        lastAppliedExplodeRef.current = clamped;
+
         const cache = explodeCacheRef.current;
-        const resetToOrigin = progress <= 0.001;
-        const factor = progress * 0.42;
+        const resetToOrigin = clamped <= 0.001;
+        const factor = resetToOrigin ? 0 : clamped * 0.42;
+        let updatedAny = false;
 
         for (let i = 0; i < cache.length; i += 1) {
           const entry = cache[i];
+          if (!entry.mesh.visible) continue;
+          if (Math.abs(entry.lastFactor - factor) <= 0.0002) continue;
+
           if (resetToOrigin) {
             entry.mesh.position.set(entry.ox, entry.oy, entry.oz);
           } else {
@@ -598,15 +623,24 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               entry.oz + entry.dz * factor
             );
           }
+          entry.lastFactor = factor;
+          updatedAny = true;
         }
-        requestRender();
+
+        if (containerRef.current) {
+          containerRef.current.dataset.explode = clamped.toFixed(2);
+        }
+        if (updatedAny || !syncNewlyVisible) {
+          requestRender();
+        }
       },
       [requestRender]
     );
 
     const setExplodedLevel = useCallback(
       (progress: number) => {
-        pendingExplodeRef.current = Math.max(0, Math.min(1, progress));
+        const clamped = Math.max(0, Math.min(1, progress));
+        pendingExplodeRef.current = clamped;
         if (explodeRafRef.current !== null) return;
         explodeRafRef.current = requestAnimationFrame(() => {
           explodeRafRef.current = null;
@@ -701,6 +735,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       let sceneInitialized = false;
       let dracoLoader: DRACOLoader | null = null;
       let cleanupScene: (() => void) | null = null;
+      let mountRafId: number | null = null;
+      let mountObserver: ResizeObserver | null = null;
 
       const bootScene = () => {
         if (disposed || sceneInitialized) return;
@@ -709,6 +745,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         if (w <= 10 || h <= 10) return;
 
         sceneInitialized = true;
+        mountObserver?.disconnect();
 
         const safe = createSafeWebGLRenderer(canvas, { alpha: false });
         if (!safe.renderer) {
@@ -846,14 +883,22 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           };
           meshesRef.current.push(fm);
           meshInitialMaterialsRef.current.set(fm, fm.material);
+          const fVec = computeExplodeVector(
+            fm.position.x,
+            fm.position.y,
+            fm.position.z || 0.05,
+            'organs',
+            fm.name
+          );
           explodeCacheRef.current.push({
             mesh: fm,
             ox: fm.position.x,
             oy: fm.position.y,
             oz: fm.position.z,
-            dx: (fm.position.x === 0 ? 0 : Math.sign(fm.position.x) * 0.45),
-            dy: 0.08,
-            dz: 0.9,
+            dx: fVec.dx,
+            dy: fVec.dy,
+            dz: Math.max(fVec.dz, 0.72),
+            lastFactor: 0,
           });
         }
 
@@ -925,6 +970,11 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               renderBusy = false;
               if (containerRef.current) {
                 containerRef.current.dataset.frameDone = String(renderCount);
+                containerRef.current.dataset.drawnExplode = Math.max(
+                  0,
+                  lastAppliedExplodeRef.current
+                ).toFixed(2);
+                containerRef.current.dataset.drawnMode = renderModeRef.current;
               }
               if (disposed) return;
               if (renderDirty || controlsMoved || (!isSoftwareGl && isRotatingRef.current)) {
@@ -1040,7 +1090,14 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           scheduleRender();
         };
 
-        const ro = new ResizeObserver(handleResize);
+        let resizeRafId: number | null = null;
+        const ro = new ResizeObserver(() => {
+          if (disposed || resizeRafId !== null) return;
+          resizeRafId = requestAnimationFrame(() => {
+            resizeRafId = null;
+            if (!disposed) handleResize();
+          });
+        });
         ro.observe(container);
 
         scheduleRender();
@@ -1052,9 +1109,10 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         gltfLoader.setDRACOLoader(dracoLoader);
 
         let loadedCount = 0;
-        onStatusUpdateRef.current?.('Loading Z-Anatomy 3D Blender models & Draco meshes...');
+        let deferredLayersTimer: number | null = null;
+        onStatusUpdateRef.current?.('Loading 3D anatomical systems & meshes...');
 
-        LAYER_CONFIGS.forEach((layerConfig) => {
+        const loadSingleLayer = (layerConfig: (typeof LAYER_CONFIGS)[number]) => {
           gltfLoader.load(
             layerConfig.file,
             (gltf) => {
@@ -1063,8 +1121,12 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               const layerGroup = gltf.scene;
               layerGroup.name = `layer_${layerConfig.id}`;
               layerGroup.userData = { layerId: layerConfig.id };
+              layerGroup.updateMatrixWorld(true);
 
               const tmpWorld = new THREE.Vector3();
+              const tmpInvParent = new THREE.Matrix4();
+              const tmpLocalOrigin = new THREE.Vector3();
+              const tmpLocalTarget = new THREE.Vector3();
 
               layerGroup.traverse((child) => {
                 if (!(child as THREE.Mesh).isMesh) return;
@@ -1085,11 +1147,19 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                 const isSheath = isTranslucentSheathMaterialOrMesh(matName, zaName || mesh.name);
                 const isMaleSpecific = isMaleSpecificAnatomyMesh(zaName || mesh.name);
 
-                const meshBox =
-                  layerConfig.id === 'organs' ? new THREE.Box3().setFromObject(mesh) : null;
-                const isAbdominopelvic = meshBox
-                  ? meshBox.getCenter(tmpWorld).y < 1.03
-                  : false;
+                // Compute true world-space anatomical centroid (Z-Anatomy geometry sits in baked world coordinates)
+                if (!mesh.geometry.boundingBox) {
+                  mesh.geometry.computeBoundingBox();
+                }
+                if (mesh.geometry.boundingBox) {
+                  mesh.geometry.boundingBox.getCenter(tmpWorld);
+                  tmpWorld.applyMatrix4(mesh.matrixWorld);
+                } else {
+                  mesh.getWorldPosition(tmpWorld);
+                }
+
+                const isAbdominopelvic =
+                  layerConfig.id === 'organs' ? tmpWorld.y < 1.03 : false;
 
                 mesh.userData = {
                   ...mesh.userData,
@@ -1107,26 +1177,38 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                 meshesRef.current.push(mesh);
                 meshInitialMaterialsRef.current.set(mesh, mesh.material);
 
-                mesh.getWorldPosition(tmpWorld);
-                let rx = tmpWorld.x;
-                let rz = tmpWorld.z;
-                if (Math.hypot(rx, rz) < 0.05) {
-                  const isLeft =
-                    mesh.name.toLowerCase().includes('.l') ||
-                    mesh.name.toLowerCase().includes('left');
-                  rx = isLeft ? 1 : -1;
-                  rz = 0.25;
+                const expVec = computeExplodeVector(
+                  tmpWorld.x,
+                  tmpWorld.y,
+                  tmpWorld.z,
+                  layerConfig.id,
+                  zaName || mesh.name
+                );
+
+                // Map world-space displacement into parent local space so rotated/scaled glTF nodes explode accurately
+                let localDx = expVec.dx;
+                let localDy = expVec.dy;
+                let localDz = expVec.dz;
+                if (mesh.parent && Math.abs(mesh.parent.matrixWorld.determinant()) > 1e-12) {
+                  tmpInvParent.copy(mesh.parent.matrixWorld).invert();
+                  tmpLocalOrigin.copy(tmpWorld).applyMatrix4(tmpInvParent);
+                  tmpLocalTarget
+                    .set(tmpWorld.x + expVec.dx, tmpWorld.y + expVec.dy, tmpWorld.z + expVec.dz)
+                    .applyMatrix4(tmpInvParent);
+                  localDx = tmpLocalTarget.x - tmpLocalOrigin.x;
+                  localDy = tmpLocalTarget.y - tmpLocalOrigin.y;
+                  localDz = tmpLocalTarget.z - tmpLocalOrigin.z;
                 }
-                const invLen = 1 / (Math.hypot(rx, rz) || 1);
-                const mul = getExplodeMultiplier(layerConfig.id);
+
                 explodeCacheRef.current.push({
                   mesh,
                   ox: mesh.position.x,
                   oy: mesh.position.y,
                   oz: mesh.position.z,
-                  dx: rx * invLen * mul,
-                  dy: 0,
-                  dz: rz * invLen * mul,
+                  dx: localDx,
+                  dy: localDy,
+                  dz: localDz,
+                  lastFactor: 0,
                 });
 
                 if (isSheath) {
@@ -1167,25 +1249,35 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               loadedCount += 1;
               setLoadedLayersCount(loadedCount);
               if (pendingExplodeRef.current > 0.001) {
-                applyExplodedImmediate(pendingExplodeRef.current);
+                applyExplodedImmediate(pendingExplodeRef.current, true);
               }
               requestRender();
 
               onStatusUpdateRef.current?.(
                 loadedCount === LAYER_CONFIGS.length
-                  ? `Z-Anatomy Atlas ready: ${LAYER_CONFIGS.length} systems • ${meshesRef.current.length} structures.`
-                  : `Loading Z-Anatomy (${loadedCount}/${LAYER_CONFIGS.length} systems)...`
+                  ? `Full-Body 3D Atlas ready: ${LAYER_CONFIGS.length} systems • ${meshesRef.current.length} structures.`
+                  : `Loading 3D systems (${loadedCount}/${LAYER_CONFIGS.length})...`
               );
             },
             undefined,
             (err) => {
-              console.warn(`Z-Anatomy layer ${layerConfig.id} load warning:`, err);
+              console.warn(`3D layer ${layerConfig.id} load warning:`, err);
             }
           );
-        });
+        };
+
+        // Load visible layers first; defer off-by-default layers (lymphatic/joints) to reduce initial contention
+        const primaryLayers = LAYER_CONFIGS.filter((l) => l.id !== 'lymphatic' && l.id !== 'joints');
+        const deferredLayers = LAYER_CONFIGS.filter((l) => l.id === 'lymphatic' || l.id === 'joints');
+        primaryLayers.forEach(loadSingleLayer);
+        deferredLayersTimer = window.setTimeout(() => {
+          if (!disposed) deferredLayers.forEach(loadSingleLayer);
+        }, 750);
 
         cleanupScene = () => {
+          if (deferredLayersTimer !== null) clearTimeout(deferredLayersTimer);
           if (rafId) cancelAnimationFrame(rafId);
+          if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
           if (syncTimerId) clearTimeout(syncTimerId);
           if (explodeRafRef.current !== null) cancelAnimationFrame(explodeRafRef.current);
           requestRenderImplRef.current = () => {};
@@ -1227,13 +1319,20 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         };
       };
 
-      const mountObserver = new ResizeObserver(bootScene);
+      mountObserver = new ResizeObserver(() => {
+        if (disposed || sceneInitialized || mountRafId !== null) return;
+        mountRafId = requestAnimationFrame(() => {
+          mountRafId = null;
+          bootScene();
+        });
+      });
       mountObserver.observe(container);
       bootScene();
 
       return () => {
         disposed = true;
-        mountObserver.disconnect();
+        if (mountRafId !== null) cancelAnimationFrame(mountRafId);
+        mountObserver?.disconnect();
         cleanupScene?.();
       };
     }, [initAttempt, applyExplodedImmediate, getMeshStructureName, getPartDossierInfo, requestRender]);
@@ -1387,6 +1486,10 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         }
       }
 
+      if (pendingExplodeRef.current > 0.001 || lastAppliedExplodeRef.current > 0.001) {
+        applyExplodedImmediate(pendingExplodeRef.current, true);
+      }
+
       if (targetIsolatedMesh && targetIsolatedMesh.visible) {
         frameObject(targetIsolatedMesh, 'front', 0.4);
       }
@@ -1399,6 +1502,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       isolatedPartId,
       renderMode,
       loadedLayersCount,
+      applyExplodedImmediate,
       frameObject,
       getMeshStructureName,
       requestRender,
@@ -1426,10 +1530,10 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>
               {webglFallbackReason
-                ? 'Z-Anatomy 2D Fallback'
+                ? '2D Interactive Fallback'
                 : loadedLayersCount < LAYER_CONFIGS.length
-                  ? `Z-Anatomy ${loadedLayersCount}/${LAYER_CONFIGS.length}`
-                  : `Z-Anatomy • ${reproductiveMode === 'female' ? '♀ Female' : '♂ Male'} Pelvis`}
+                  ? `Loading ${loadedLayersCount}/${LAYER_CONFIGS.length}`
+                  : `3D Atlas • ${reproductiveMode === 'female' ? '♀ Female' : '♂ Male'} Pelvis`}
             </span>
           </div>
         </div>
@@ -1441,7 +1545,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               <AlertTriangle className="w-7 h-7 text-amber-400" />
             </div>
             <div className="space-y-1 max-w-md">
-              <h3 className="text-base font-bold">2D Interactive Z-Anatomy Atlas Mode</h3>
+              <h3 className="text-base font-bold">2D Interactive Anatomy Atlas Mode</h3>
               <p className="text-xs text-slate-300 leading-relaxed">
                 Hardware WebGL2 context is unavailable on this graphics driver ({webglFallbackReason}). Search any structure or pick a key landmark below to inspect its Terminologia Anatomica dossier.
               </p>
@@ -1577,7 +1681,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
 
         <canvas
           ref={canvasRef}
-          aria-label="Z-Anatomy 3D Human Anatomy Viewport"
+          aria-label="3D Human Anatomy Viewport"
           className="w-full h-full block cursor-grab active:cursor-grabbing"
         />
       </div>

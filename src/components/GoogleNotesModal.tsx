@@ -107,7 +107,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-extrabold text-base md:text-lg text-slate-900 dark:text-white leading-tight">
-                  Google Notes &amp; Keep Sync
+                  Clinical Study Notes Sync
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -115,7 +115,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Synced with your Google account • 1-click import into STOIC Tutor
+                Synced with your cloud study archive • 1-click import into STOIC Tutor
               </p>
             </div>
           </div>
@@ -125,14 +125,14 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
               onClick={handleSyncGoogleKeep}
               disabled={isSyncing}
               className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              title="Sync with Google Keep"
+              title="Sync study notes"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-amber-500' : ''}`} />
             </button>
             <button
               onClick={onClose}
               className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              aria-label="Close Google Notes modal"
+              aria-label="Close Study Notes modal"
             >
               <X className="w-4 h-4" />
             </button>
@@ -147,7 +147,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search your Google clinical notes..."
+              placeholder="Search your saved clinical notes..."
               className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>
@@ -224,7 +224,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
                 type="submit"
                 className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-bold text-xs"
               >
-                Save to Google Notes
+                Save to Study Notes
               </button>
             </div>
           </form>

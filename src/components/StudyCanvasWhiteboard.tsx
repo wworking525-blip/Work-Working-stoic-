@@ -272,13 +272,13 @@ export const StudyCanvasWhiteboard: React.FC<StudyCanvasWhiteboardProps> = ({
     handleDownloadImage();
     const canvaUrl = 'https://www.canva.com/folder/all-designs';
     window.open(canvaUrl, '_blank', 'noopener,noreferrer');
-    showToast(`Diagram prepared! Opening ${canvaProfile.email}'s Canva Workspace.`);
+    showToast(`Diagram prepared! Opening ${canvaProfile.email}'s Study Workspace.`);
   };
 
   const handleSaveToNotes = () => {
     const notesContent = `ANATOMICAL DIAGRAM: ${diagramTitle}\nCreated on STOIC Whiteboard\nAccount: ${canvaProfile.email}\nTimestamp: ${new Date().toLocaleString()}`;
     onSaveToNotes?.(diagramTitle, notesContent);
-    showToast('Diagram metadata saved to your Notes & Firestore.');
+    showToast('Diagram metadata saved to your Notes & Cloud Storage.');
   };
 
   return (
@@ -294,7 +294,7 @@ export const StudyCanvasWhiteboard: React.FC<StudyCanvasWhiteboardProps> = ({
             Study Canvas &amp; Anatomical Annotation Studio
           </h1>
           <p className="text-xs text-zinc-600">
-            Draw, trace, and label anatomical structures. Syncs directly with your connected Canva account (
+            Draw, trace, and label anatomical structures. Syncs directly with your connected study workspace (
             <span className="font-semibold text-zinc-800">{canvaProfile.email}</span>).
           </p>
         </div>
@@ -306,7 +306,7 @@ export const StudyCanvasWhiteboard: React.FC<StudyCanvasWhiteboardProps> = ({
             className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-cyan-600 via-teal-600 to-indigo-600 hover:from-cyan-700 hover:to-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            <span>Export to Canva</span>
+            <span>Export to Workspace</span>
           </button>
           <button
             onClick={handleDownloadImage}
@@ -479,7 +479,7 @@ export const StudyCanvasWhiteboard: React.FC<StudyCanvasWhiteboardProps> = ({
 
           <div className="absolute top-3 right-3 bg-black/80 backdrop-blur border border-zinc-800 rounded px-2.5 py-1 text-[11px] text-zinc-400 pointer-events-none flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Canva Sync Ready ({canvaProfile.email})</span>
+            <span>Workspace Sync Ready ({canvaProfile.email})</span>
           </div>
         </div>
       </div>

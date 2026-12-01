@@ -350,7 +350,7 @@ export function generateVisualStoryboard(material: string, topic?: string): Vide
     scenes,
     sourceSummary: `${cleanMat.slice(0, 240)}...`,
     keyFormulas: [formula1, formula2],
-    generationModel: 'STOIC Veo-3D Synthesis Engine',
+    generationModel: 'STOIC 3D Synthesis Engine',
   };
 }
 

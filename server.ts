@@ -20,6 +20,28 @@ import {
   buildVeoVideoPrompt,
   VideoStoryboard,
 } from './src/utils/videoExplanationEngine.ts';
+import {
+  EdgeCacheStore,
+  resolveCloudflareAssetUrl,
+  resolveSupabaseConfig,
+  buildCloudflareKvUrl,
+  buildCloudflarePurgeUrl,
+} from './src/utils/cloudEdgeApi.ts';
+import {
+  buildRxNormUrl,
+  buildDailyMedUrl,
+  buildOpenFdaDrugUrl,
+  buildClinicalTablesUrl,
+  buildMyGeneUrl,
+  buildOpenAlexUrl,
+  buildDiseaseShUrl,
+  normalizeOpenAlexWorks,
+  normalizeDrugReference,
+  normalizeConditionsAndGenetics,
+  normalizeEpidemiologySnapshot,
+} from './src/utils/clinicalFreeApis.ts';
+import { createSupabaseContext, fromSupabaseUrl } from '@supabase/server';
+import { resolveEnv as resolveSupabaseServerEnv, verifyAuth } from '@supabase/server/core';
 import { spawn } from 'child_process';
 
 dotenv.config();
@@ -155,24 +177,519 @@ function callAdaptiveEngine(command: string, args: string[] = [], stdinPayload?:
   });
 }
 
+// Bounded Edge Caches & Fallback Stores for Supabase / Cloudflare APIs
+const literatureEdgeCache = new EdgeCacheStore<any>(150);
+const clinicalApiEdgeCache = new EdgeCacheStore<any>(150);
+const kvEdgeCache = new EdgeCacheStore<string>(250);
+const fallbackSupabaseNotes: any[] = [];
+const fallbackSupabaseProgress: any[] = [];
+
+const jwksEdgeCache = new EdgeCacheStore<any>(16);
+
+const getSupabaseConfig = () => resolveSupabaseConfig(process.env);
+
+const getCloudflareConfig = () => {
+  const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+  const apiToken = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const kvNamespaceId = (process.env.CLOUDFLARE_KV_NAMESPACE_ID || '').trim();
+  const r2PublicUrl = (process.env.CLOUDFLARE_R2_PUBLIC_URL || '').trim();
+  const zoneId = (process.env.CLOUDFLARE_ZONE_ID || '').trim();
+  return {
+    accountId,
+    apiToken,
+    kvNamespaceId,
+    r2PublicUrl,
+    zoneId,
+    kvConfigured: Boolean(accountId && apiToken && kvNamespaceId),
+    r2Configured: Boolean(r2PublicUrl),
+    zoneConfigured: Boolean(zoneId && apiToken),
+  };
+};
+
 // Health check endpoint
 app.get('/api/health', (req: Request, res: Response) => {
+  const sb = getSupabaseConfig();
+  const cf = getCloudflareConfig();
   res.json({
     status: 'ok',
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    supabaseConfigured: sb.configured,
+    cloudflareConfigured: cf.kvConfigured || cf.r2Configured || cf.zoneConfigured,
+    edgeCache: literatureEdgeCache.getStats(),
     time: new Date().toISOString(),
   });
 });
 
-// Canva & Canvas LMS Account Hub API Endpoints
+// =========================================================================
+// =========================================================================
+// SUPABASE APIs (@supabase/server SDK: JWKS Auth, RLS Notes/Progress, Storage)
+// =========================================================================
+function toWebRequest(req: Request): globalThis.Request {
+  const headers = new Headers();
+  if (req.headers.authorization) {
+    headers.set('authorization', String(req.headers.authorization));
+  }
+  if (req.headers.apikey) {
+    headers.set('apikey', String(req.headers.apikey));
+  }
+  return new globalThis.Request(`https://local.express${req.originalUrl || '/'}`, {
+    method: req.method,
+    headers,
+  });
+}
+
+async function resolveExpressSupabase(req: Request) {
+  const sb = getSupabaseConfig();
+  const { data: envData, error: envError } = resolveSupabaseServerEnv();
+  if (!sb.configured || envError || !envData) {
+    return { configured: false as const, sb, ctx: null, authError: null };
+  }
+
+  const webReq = toWebRequest(req);
+  const { data: ctx, error: authError } = await createSupabaseContext(webReq, {
+    auth: ['user', 'secret', 'publishable', 'none'],
+    issuer: fromSupabaseUrl(envData.url),
+  });
+  return { configured: true as const, sb, ctx, authError };
+}
+
+app.get('/api/supabase/health', async (req: Request, res: Response) => {
+  const sb = getSupabaseConfig();
+  const { data: envData, error: envError } = resolveSupabaseServerEnv();
+  if (!sb.configured || envError || !envData) {
+    return res.json({
+      connected: false,
+      sdk: '@supabase/server',
+      mode: 'edge-fallback',
+      keyFormat: sb.keyFormat,
+      jwksConfigured: Boolean(sb.jwksUrl),
+      bucket: sb.bucket,
+      cachedNotesCount: fallbackSupabaseNotes.length,
+    });
+  }
+
+  try {
+    const resolved = await resolveExpressSupabase(req);
+    const admin = resolved.ctx?.supabaseAdmin;
+    // Probe Auth JWKS / Storage buckets via official client to confirm live connectivity
+    const [bucketsRes, jwksRes] = await Promise.allSettled([
+      admin ? admin.storage.listBuckets() : Promise.resolve({ data: null, error: null }),
+      sb.jwksUrl ? fetch(sb.jwksUrl, { signal: AbortSignal.timeout(4000) }) : Promise.resolve(null),
+    ]);
+    const storageOk = bucketsRes.status === 'fulfilled' && !bucketsRes.value?.error;
+    const jwksOk = jwksRes.status === 'fulfilled' && Boolean(jwksRes.value?.ok);
+    return res.json({
+      connected: storageOk || jwksOk,
+      sdk: '@supabase/server',
+      mode: 'supabase-server-sdk',
+      keyFormat: sb.keyFormat,
+      jwksConfigured: Boolean(envData.jwks || sb.jwksUrl),
+      jwksReachable: jwksOk,
+      storageReachable: storageOk,
+      bucket: sb.bucket,
+    });
+  } catch (err: any) {
+    return res.json({
+      connected: false,
+      sdk: '@supabase/server',
+      mode: 'edge-fallback',
+      keyFormat: sb.keyFormat,
+      jwksConfigured: Boolean(sb.jwksUrl),
+      error: err?.message || 'Supabase unreachable',
+    });
+  }
+});
+
+app.get('/api/supabase/jwks', async (req: Request, res: Response) => {
+  const sb = getSupabaseConfig();
+  if (!sb.jwksUrl) {
+    return res.status(404).json({ error: 'SUPABASE_JWKS_URL is not configured.' });
+  }
+  const cached = jwksEdgeCache.get(sb.jwksUrl);
+  if (cached) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    return res.json({ success: true, source: 'edge-cache', ...cached });
+  }
+  try {
+    const upstream = await fetch(sb.jwksUrl, { signal: AbortSignal.timeout(4000) });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: `JWKS fetch failed (${upstream.status})` });
+    }
+    const payload = await upstream.json();
+    jwksEdgeCache.set(sb.jwksUrl, payload, 3_600_000);
+    res.setHeader('X-Edge-Cache', 'MISS');
+    return res.json({ success: true, source: 'supabase-auth', ...payload });
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Unable to fetch Supabase JWKS' });
+  }
+});
+
+app.post('/api/supabase/auth/verify', async (req: Request, res: Response) => {
+  const { data: envData, error: envError } = resolveSupabaseServerEnv();
+  if (envError || !envData) {
+    return res.status(503).json({ error: envError?.message || 'Supabase env not configured.' });
+  }
+  const { data: auth, error } = await verifyAuth(toWebRequest(req), {
+    auth: ['user', 'secret', 'publishable'],
+    issuer: fromSupabaseUrl(envData.url),
+  });
+  if (error || !auth) {
+    return res.status(error?.status || 401).json(
+      error?.toJSON ? error.toJSON() : { error: error?.message || 'Unauthorized' }
+    );
+  }
+  return res.json({
+    valid: true,
+    authMode: auth.authMode,
+    keyName: auth.keyName ?? null,
+    userClaims: auth.userClaims,
+  });
+});
+
+app.get('/api/supabase/notes', async (req: Request, res: Response) => {
+  const userId = String(req.query.userId || '').trim();
+  const resolved = await resolveExpressSupabase(req);
+  if (resolved.authError) {
+    return res.status(resolved.authError.status).json(resolved.authError.toJSON());
+  }
+
+  if (resolved.configured && resolved.ctx) {
+    try {
+      const client =
+        resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
+      let query = client
+        .from('study_notes')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(50);
+      if (resolved.ctx.authMode !== 'user' && userId) {
+        query = query.eq('user_id', userId);
+      }
+      const { data, error } = await query;
+      if (!error && data) {
+        return res.json({
+          success: true,
+          source: 'supabase',
+          authMode: resolved.ctx.authMode,
+          notes: data,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase GET /notes fallback:', err?.message);
+    }
+  }
+
+  const notes = userId
+    ? fallbackSupabaseNotes.filter((n) => n.user_id === userId)
+    : fallbackSupabaseNotes;
+  return res.json({ success: true, source: 'edge-store', notes });
+});
+
+app.post('/api/supabase/notes', async (req: Request, res: Response) => {
+  const { userId = 'usr-1', title, content, systemTag = 'general' } = req.body || {};
+  if (!title || !content) {
+    return res.status(400).json({ error: 'title and content are required.' });
+  }
+
+  const resolved = await resolveExpressSupabase(req);
+  if (resolved.authError) {
+    return res.status(resolved.authError.status).json(resolved.authError.toJSON());
+  }
+
+  const effectiveUserId = resolved.ctx?.userClaims?.id || String(userId);
+  const record = {
+    id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    user_id: effectiveUserId,
+    title: String(title).slice(0, 200),
+    content: String(content).slice(0, 50_000),
+    system_tag: String(systemTag),
+    updated_at: new Date().toISOString(),
+  };
+
+  if (resolved.configured && resolved.ctx) {
+    try {
+      const client =
+        resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
+      const { data, error } = await client
+        .from('study_notes')
+        .insert(record)
+        .select()
+        .single();
+      if (!error && data) {
+        return res.json({
+          success: true,
+          source: 'supabase',
+          authMode: resolved.ctx.authMode,
+          note: data,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase POST /notes fallback:', err?.message);
+    }
+  }
+
+  fallbackSupabaseNotes.unshift(record);
+  if (fallbackSupabaseNotes.length > 200) fallbackSupabaseNotes.pop();
+  return res.json({ success: true, source: 'edge-store', note: record });
+});
+
+app.get('/api/supabase/progress', async (req: Request, res: Response) => {
+  const userId = String(req.query.userId || '').trim();
+  const resolved = await resolveExpressSupabase(req);
+  if (resolved.authError) {
+    return res.status(resolved.authError.status).json(resolved.authError.toJSON());
+  }
+
+  if (resolved.configured && resolved.ctx) {
+    try {
+      const client =
+        resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
+      let query = client
+        .from('study_progress')
+        .select('*')
+        .order('recorded_at', { ascending: false })
+        .limit(50);
+      if (resolved.ctx.authMode !== 'user' && userId) {
+        query = query.eq('user_id', userId);
+      }
+      const { data, error } = await query;
+      if (!error && data) {
+        return res.json({
+          success: true,
+          source: 'supabase',
+          authMode: resolved.ctx.authMode,
+          progress: data,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase GET /progress fallback:', err?.message);
+    }
+  }
+
+  const progress = userId
+    ? fallbackSupabaseProgress.filter((p) => p.user_id === userId)
+    : fallbackSupabaseProgress;
+  return res.json({ success: true, source: 'edge-store', progress });
+});
+
+app.post('/api/supabase/progress', async (req: Request, res: Response) => {
+  const { userId = 'usr-1', topic, score, totalQuestions } = req.body || {};
+  if (!topic || score === undefined) {
+    return res.status(400).json({ error: 'topic and score are required.' });
+  }
+
+  const resolved = await resolveExpressSupabase(req);
+  if (resolved.authError) {
+    return res.status(resolved.authError.status).json(resolved.authError.toJSON());
+  }
+
+  const effectiveUserId = resolved.ctx?.userClaims?.id || String(userId);
+  const record = {
+    id: `prog-${Date.now()}`,
+    user_id: effectiveUserId,
+    topic: String(topic),
+    score: Number(score),
+    total_questions: Number(totalQuestions || 10),
+    recorded_at: new Date().toISOString(),
+  };
+
+  if (resolved.configured && resolved.ctx) {
+    try {
+      const client =
+        resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
+      const { data, error } = await client
+        .from('study_progress')
+        .insert(record)
+        .select()
+        .single();
+      if (!error && data) {
+        return res.json({
+          success: true,
+          source: 'supabase',
+          authMode: resolved.ctx.authMode,
+          entry: data,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase POST /progress fallback:', err?.message);
+    }
+  }
+
+  fallbackSupabaseProgress.unshift(record);
+  if (fallbackSupabaseProgress.length > 200) fallbackSupabaseProgress.pop();
+  return res.json({ success: true, source: 'edge-store', entry: record });
+});
+
+app.post('/api/supabase/storage/signed-url', async (req: Request, res: Response) => {
+  const { objectPath, expiresIn = 3600 } = req.body || {};
+  if (!objectPath || typeof objectPath !== 'string') {
+    return res.status(400).json({ error: 'objectPath is required.' });
+  }
+  const cleanPath = objectPath.replace(/^\/+/, '');
+  const resolved = await resolveExpressSupabase(req);
+  if (resolved.authError) {
+    return res.status(resolved.authError.status).json(resolved.authError.toJSON());
+  }
+
+  if (resolved.configured && resolved.ctx) {
+    try {
+      const client =
+        resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
+      const { data, error } = await client.storage
+        .from(resolved.sb.bucket)
+        .createSignedUrl(cleanPath, Number(expiresIn) || 3600);
+      if (!error && data?.signedUrl) {
+        return res.json({
+          success: true,
+          source: 'supabase-storage',
+          signedUrl: data.signedUrl,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase Storage sign fallback:', err?.message);
+    }
+  }
+  return res.json({ success: true, source: 'local-static', signedUrl: `/${cleanPath}` });
+});
+
+// =========================================================================
+// CLOUDFLARE APIs (Workers KV Edge Cache, R2 3D Model CDN, Zone Cache Purge)
+// =========================================================================
+app.get('/api/cloudflare/health', (req: Request, res: Response) => {
+  const cf = getCloudflareConfig();
+  res.json({
+    status: 'ok',
+    kvConfigured: cf.kvConfigured,
+    r2Configured: cf.r2Configured,
+    zoneConfigured: cf.zoneConfigured,
+    r2PublicUrl: cf.r2PublicUrl || null,
+    edgeCacheStats: {
+      literature: literatureEdgeCache.getStats(),
+      kv: kvEdgeCache.getStats(),
+    },
+  });
+});
+
+app.get('/api/cloudflare/r2/asset-url', (req: Request, res: Response) => {
+  const assetPath = String(req.query.path || '/models/muscles.glb');
+  const cf = getCloudflareConfig();
+  const resolvedUrl = resolveCloudflareAssetUrl(assetPath, cf.r2PublicUrl);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.json({
+    success: true,
+    cdn: cf.r2Configured ? 'cloudflare-r2' : 'local-origin',
+    url: resolvedUrl,
+  });
+});
+
+app.get('/api/cloudflare/kv/:key', async (req: Request, res: Response) => {
+  const key = String(req.params.key || '').trim();
+  if (!key) return res.status(400).json({ error: 'KV key is required.' });
+
+  const localHit = kvEdgeCache.get(key);
+  if (localHit !== undefined) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    return res.json({ success: true, source: 'edge-memory', key, value: localHit });
+  }
+
+  const cf = getCloudflareConfig();
+  if (cf.kvConfigured) {
+    try {
+      const kvUrl = buildCloudflareKvUrl(cf.accountId, cf.kvNamespaceId, key);
+      const upstream = await fetch(kvUrl, {
+        headers: { Authorization: `Bearer ${cf.apiToken}` },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (upstream.ok) {
+        const val = await upstream.text();
+        kvEdgeCache.set(key, val, 300_000);
+        res.setHeader('X-Edge-Cache', 'MISS');
+        return res.json({ success: true, source: 'cloudflare-kv', key, value: val });
+      }
+    } catch (err: any) {
+      console.warn('Cloudflare KV GET fallback:', err?.message);
+    }
+  }
+
+  res.setHeader('X-Edge-Cache', 'MISS');
+  return res.status(404).json({ success: false, error: 'Key not found in KV store.' });
+});
+
+app.post('/api/cloudflare/kv', async (req: Request, res: Response) => {
+  const { key, value, ttlSeconds = 300 } = req.body || {};
+  if (!key || value === undefined) {
+    return res.status(400).json({ error: 'key and value are required.' });
+  }
+  const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+  const ttlMs = Math.max(10, Number(ttlSeconds) || 300) * 1000;
+  kvEdgeCache.set(String(key), serialized, ttlMs);
+
+  const cf = getCloudflareConfig();
+  if (cf.kvConfigured) {
+    try {
+      const kvUrl = `${buildCloudflareKvUrl(cf.accountId, cf.kvNamespaceId, String(key))}?expiration_ttl=${Math.max(60, Number(ttlSeconds) || 300)}`;
+      const upstream = await fetch(kvUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${cf.apiToken}`,
+          'Content-Type': 'text/plain',
+        },
+        body: serialized,
+        signal: AbortSignal.timeout(4000),
+      });
+      if (upstream.ok) {
+        return res.json({ success: true, source: 'cloudflare-kv', key });
+      }
+    } catch (err: any) {
+      console.warn('Cloudflare KV PUT fallback:', err?.message);
+    }
+  }
+
+  return res.json({ success: true, source: 'edge-memory', key });
+});
+
+app.post('/api/cloudflare/cache/purge', async (req: Request, res: Response) => {
+  const { files } = req.body || {};
+  literatureEdgeCache.clear();
+  kvEdgeCache.clear();
+
+  const cf = getCloudflareConfig();
+  if (cf.zoneConfigured) {
+    try {
+      const purgeUrl = buildCloudflarePurgeUrl(cf.zoneId);
+      const payload = Array.isArray(files) && files.length > 0 ? { files } : { purge_everything: true };
+      const upstream = await fetch(purgeUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cf.apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(4500),
+      });
+      const data = await upstream.json().catch(() => ({}));
+      return res.json({
+        success: upstream.ok,
+        source: 'cloudflare-zone',
+        result: data,
+      });
+    } catch (err: any) {
+      console.warn('Cloudflare purge fallback:', err?.message);
+    }
+  }
+
+  return res.json({ success: true, source: 'edge-memory-cleared' });
+});
+
+// Design Studio & Course Portal Account Hub API Endpoints
 app.get('/api/canva/status', (req: Request, res: Response) => {
   res.json({
     connected: true,
     email: 'saiarts9848@gmail.com',
     name: 'Dr. Sai Arts',
-    accountType: 'Canva for Education',
+    accountType: 'Medical Education Studio',
     workspaceName: 'Sai Medical Arts & Anatomy Lab',
-    canvasLmsUrl: 'https://canvas.instructure.com',
+    canvasLmsUrl: 'https://portal.medicaluniversity.edu',
     canvasLmsConnected: true,
   });
 });
@@ -181,8 +698,8 @@ app.post('/api/canva/export', (req: Request, res: Response) => {
   const { title = 'Anatomical Diagram', type = 'whiteboard', imageBase64 } = req.body;
   res.json({
     success: true,
-    message: 'Export bundle prepared for Canva workspace.',
-    canvaUrl: 'https://www.canva.com/folder/all-designs',
+    message: 'Export bundle prepared for Study Workspace.',
+    canvaUrl: '/?tab=canvas',
     title,
     type,
     hasImage: Boolean(imageBase64),
@@ -192,7 +709,7 @@ app.post('/api/canva/export', (req: Request, res: Response) => {
 
 app.get('/api/canvas-lms/courses', (req: Request, res: Response) => {
   res.json({
-    institution: 'Medical University Canvas LMS',
+    institution: 'Medical University Course Portal',
     connected: true,
     courses: [
       {
@@ -757,13 +1274,13 @@ Each scene must feature:
         })),
         sourceSummary: `${trimmedMaterial.slice(0, 200)}...`,
         keyFormulas: parsed.keyFormulas || ['Laplace: P = 2T / r', 'Poiseuille: ΔP = Q × R'],
-        generationModel: `Gemini Multimodal (${model})`,
+        generationModel: 'STOIC 3D Video Engine',
       };
 
       return res.json({
         success: true,
         videoTitle: storyboard.videoTitle,
-        modelUsed: `Gemini / Veo Engine (${model})`,
+        modelUsed: 'STOIC 3D Video Engine',
         storyboard,
         videoPrompt,
         isAiGenerated: true,
@@ -776,12 +1293,12 @@ Each scene must feature:
   // Deterministic local clinical fallback: generates guaranteed 4-scene video storyboard from material
   console.log('[Video Generation Engine] Serving deterministic 3D clinical video storyboard.');
   const fallbackStoryboard = generateVisualStoryboard(trimmedMaterial, cleanTopic || undefined);
-  fallbackStoryboard.generationModel = 'STOIC Procedural Veo-3D Engine';
+  fallbackStoryboard.generationModel = 'STOIC Procedural 3D Engine';
 
   return res.json({
     success: true,
     videoTitle: fallbackStoryboard.videoTitle,
-    modelUsed: 'STOIC Procedural Veo-3D Engine',
+    modelUsed: 'STOIC Procedural 3D Engine',
     storyboard: fallbackStoryboard,
     videoPrompt,
     isAiGenerated: false,
@@ -840,7 +1357,7 @@ app.post('/api/adaptive/resources/approve', async (req: Request, res: Response) 
       success: true,
       resourceId: result.resource_id,
       approved: true,
-      message: 'Resource verified and approved for adaptive KI retrieval.',
+      message: 'Resource verified and approved for adaptive study retrieval.',
     });
   } catch (err: any) {
     console.error('Error approving adaptive resource:', err);
@@ -1095,12 +1612,184 @@ app.get('/api/adaptive/anatomy-labels', async (req: Request, res: Response) => {
   }
 });
 
-// Europe PMC, NCBI PubMed, and arXiv Academic Literature Search
+// =========================================================================
+// KEY-FREE CLINICAL & BIOMEDICAL REFERENCE APIS (Edge-Cached Proxies)
+// =========================================================================
+async function fetchJsonWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 6000) {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'User-Agent': 'ClinicalStudyAtlas/1.0',
+      ...(options.headers || {}),
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    throw new Error(`Upstream HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+app.get('/api/clinical/sources', (req: Request, res: Response) => {
+  res.json({
+    capabilities: [
+      { id: 'literature', label: 'Peer-Reviewed Literature & Open Scholarly Works', auth: 'none', cached: true },
+      { id: 'pharmacology', label: 'Pharmacology, Formulations & Safety Labeling', auth: 'none', cached: true },
+      { id: 'conditions', label: 'Clinical Condition Coding, Human Genetics & Protein Structures', auth: 'none', cached: true },
+      { id: 'epidemiology', label: 'Global & Regional Surveillance Metrics', auth: 'none', cached: true },
+    ],
+    cacheStats: clinicalApiEdgeCache.getStats(),
+    literatureCacheStats: literatureEdgeCache.getStats(),
+  });
+});
+
+app.get('/api/clinical/drug', async (req: Request, res: Response) => {
+  const query = ((req.query.q as string) || '').trim();
+  if (!query) {
+    return res.status(400).json({ error: 'Query parameter q (drug name) is required.' });
+  }
+
+  const cacheKey = `drug:${query.toLowerCase()}`;
+  const cached = clinicalApiEdgeCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    return res.json(cached);
+  }
+  res.setHeader('X-Edge-Cache', 'MISS');
+
+  try {
+    const [rxRes, dmRes, fdaRes] = await Promise.allSettled([
+      fetchJsonWithTimeout(buildRxNormUrl(query)),
+      fetchJsonWithTimeout(buildDailyMedUrl(query, 6)),
+      fetchJsonWithTimeout(buildOpenFdaDrugUrl(query, 5)),
+    ]);
+
+    const rxJson = rxRes.status === 'fulfilled' ? rxRes.value : null;
+    const dmJson = dmRes.status === 'fulfilled' ? dmRes.value : null;
+    const fdaJson = fdaRes.status === 'fulfilled' ? fdaRes.value : null;
+
+    const normalized = normalizeDrugReference(query, rxJson, dmJson, fdaJson);
+    if (normalized.sourcesResponded > 0) {
+      clinicalApiEdgeCache.set(cacheKey, normalized, 900_000);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    return res.json(normalized);
+  } catch (err: any) {
+    console.error('Clinical drug reference error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to retrieve drug reference.' });
+  }
+});
+
+app.get('/api/clinical/conditions', async (req: Request, res: Response) => {
+  const query = ((req.query.q as string) || '').trim();
+  if (!query) {
+    return res.status(400).json({ error: 'Query parameter q (condition or gene) is required.' });
+  }
+
+  const cacheKey = `cond:${query.toLowerCase()}`;
+  const cached = clinicalApiEdgeCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    return res.json(cached);
+  }
+  res.setHeader('X-Edge-Cache', 'MISS');
+
+  try {
+    const rcsbPromise = fetchJsonWithTimeout('https://search.rcsb.org/rcsbsearch/v2/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: {
+          type: 'terminal',
+          service: 'full_text',
+          parameters: { value: query },
+        },
+        return_type: 'entry',
+        request_options: { paginate: { start: 0, rows: 6 } },
+      }),
+    });
+
+    const [ctRes, geneRes, pdbRes] = await Promise.allSettled([
+      fetchJsonWithTimeout(buildClinicalTablesUrl(query, 8)),
+      fetchJsonWithTimeout(buildMyGeneUrl(query, 5)),
+      rcsbPromise,
+    ]);
+
+    const ctJson = ctRes.status === 'fulfilled' ? ctRes.value : null;
+    const geneJson = geneRes.status === 'fulfilled' ? geneRes.value : null;
+    const pdbJson = pdbRes.status === 'fulfilled' ? pdbRes.value : null;
+
+    const normalized = normalizeConditionsAndGenetics(query, ctJson, geneJson, pdbJson);
+    if (normalized.sourcesResponded > 0) {
+      clinicalApiEdgeCache.set(cacheKey, normalized, 900_000);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    return res.json(normalized);
+  } catch (err: any) {
+    console.error('Clinical conditions/genetics error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to retrieve conditions and genetic targets.' });
+  }
+});
+
+app.get('/api/clinical/epidemiology', async (req: Request, res: Response) => {
+  const country = ((req.query.country as string) || '').trim();
+  const cacheKey = `epi:${(country || 'global').toLowerCase()}`;
+  const cached = clinicalApiEdgeCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json(cached);
+  }
+  res.setHeader('X-Edge-Cache', 'MISS');
+
+  try {
+    const raw = await fetchJsonWithTimeout(buildDiseaseShUrl(country));
+    const normalized = normalizeEpidemiologySnapshot(country, raw);
+    clinicalApiEdgeCache.set(cacheKey, normalized, 300_000);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json(normalized);
+  } catch (err: any) {
+    console.error('Epidemiology snapshot error:', err);
+    return res.status(404).json({ error: `Surveillance metrics unavailable for "${country || 'Global'}".` });
+  }
+});
+
+// Biomedical Literature Search (with Edge Cache & Open Scholarly Works)
 app.get('/api/literature/search', async (req: Request, res: Response) => {
   const query = ((req.query.q as string) || (req.query.query as string) || 'human anatomy').trim();
   const source = (req.query.source as string) || 'all';
   const pageSize = Math.min(25, parseInt(req.query.pageSize as string) || 8);
   const page = Math.max(1, parseInt(req.query.page as string) || 1);
+
+  const cacheKey = `lit:${source}:${page}:${pageSize}:${query.toLowerCase()}`;
+  const cachedPayload = literatureEdgeCache.get(cacheKey);
+  if (cachedPayload) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    return res.json(cachedPayload);
+  }
+  res.setHeader('X-Edge-Cache', 'MISS');
+
+  if (source === 'openalex') {
+    try {
+      const oaData = await fetchJsonWithTimeout(buildOpenAlexUrl(query, page, pageSize));
+      const results = normalizeOpenAlexWorks(oaData);
+      if (results.length > 0) {
+        const payload = {
+          results,
+          hitCount: oaData?.meta?.count || results.length,
+          source: 'Open Scholarly Index',
+        };
+        literatureEdgeCache.set(cacheKey, payload, 900_000);
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        return res.json(payload);
+      }
+    } catch (oaErr: any) {
+      console.warn('Open scholarly index fallback to journal archive:', oaErr?.message);
+    }
+  }
 
   let queryString = `(${query}) AND HAS_ABSTRACT:y`;
 
@@ -1127,23 +1816,23 @@ app.get('/api/literature/search', async (req: Request, res: Response) => {
           const idMatch = entry.match(/<id>([\s\S]*?)<\/id>/);
           const publishedMatch = entry.match(/<published>([\s\S]*?)<\/published>/);
 
-          const title = (titleMatch ? titleMatch[1] : `arXiv Study ${idx + 1}`).replace(/\s+/g, ' ').trim();
+          const title = (titleMatch ? titleMatch[1] : `Biomedical Preprint Study ${idx + 1}`).replace(/\s+/g, ' ').trim();
           const abstract = (summaryMatch ? summaryMatch[1] : '').replace(/\s+/g, ' ').trim();
-          const fullUrl = idMatch ? idMatch[1].trim() : `https://arxiv.org/abs/${query}`;
+          const fullUrl = idMatch ? idMatch[1].trim() : null;
           const year = publishedMatch ? publishedMatch[1].slice(0, 4) : '2024';
 
           return {
-            id: `arxiv-${idx}-${Date.now()}`,
+            id: `preprint-${idx}-${Date.now()}`,
             pmid: null,
             doi: null,
             title,
-            authorString: 'arXiv Investigators',
-            journalTitle: 'arXiv Preprint Server (q-bio / cs.AI)',
+            authorString: 'Clinical Investigators',
+            journalTitle: 'Biomedical Preprint Archive',
             pubYear: year,
             abstractText: abstract,
             isOpenAccess: true,
             fullTextUrl: fullUrl,
-            sourceBadge: 'arXiv Open Access',
+            sourceBadge: 'Open Access Preprint',
           };
         }).filter((p) => p.abstractText.length > 20);
 
@@ -1151,7 +1840,7 @@ app.get('/api/literature/search', async (req: Request, res: Response) => {
           return res.json({
             results,
             hitCount: results.length,
-            source: 'arXiv Open Research',
+            source: 'Open Research Preprint Archive',
           });
         }
       }
@@ -1222,11 +1911,14 @@ app.get('/api/literature/search', async (req: Request, res: Response) => {
       .filter((p: any) => p.abstractText.length > 40 && p.title.length > 5);
 
     if (results.length > 0) {
-      return res.json({
+      const payload = {
         results,
         hitCount: data.hitCount || results.length,
         source: source === 'pubmed' ? 'NCBI PubMed (NIH)' : source === 'europepmc' ? 'Europe PMC' : 'PubMed & Europe PMC',
-      });
+      };
+      literatureEdgeCache.set(cacheKey, payload, 900_000);
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      return res.json(payload);
     }
     throw new Error('No results from online index');
   } catch (err: any) {
@@ -1319,11 +2011,13 @@ Explain this paper for medical students in clean, structured plain English:
 });
 
 async function startServer() {
-  // Static asset serving: public directory, 3D GLB models, Draco decoders, anatomical data
-  app.use(express.static(path.join(__dirname, 'public')));
-  app.use('/models', express.static(path.join(__dirname, 'public/models')));
-  app.use('/draco', express.static(path.join(__dirname, 'public/draco')));
-  app.use('/data', express.static(path.join(__dirname, 'public/data')));
+  // Static asset serving with aggressive edge caching for 3D GLB models, Draco decoders, and dictionaries
+  const immutableStaticOpts = { maxAge: '7d', etag: true, immutable: true };
+  app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d', etag: true }));
+  app.use('/models', express.static(path.join(__dirname, 'public/models'), immutableStaticOpts));
+  app.use('/draco', express.static(path.join(__dirname, 'public/draco'), immutableStaticOpts));
+  app.use('/data', express.static(path.join(__dirname, 'public/data'), immutableStaticOpts));
+  app.use('/assets', express.static(path.join(__dirname, 'public/assets'), immutableStaticOpts));
 
   if (!isProd) {
     const vite = await createViteServer({

@@ -42,8 +42,8 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
   const [profile, setProfile] = useState<CanvaAccountProfile>(getStoredCanvaProfile());
   const [activeTab, setActiveTab] = useState<'canva' | 'canvas_lms'>('canva');
   const [notification, setNotification] = useState<string | null>(null);
-  const [lmsUrl, setLmsUrl] = useState(profile.canvasLmsUrl || 'https://canvas.instructure.com');
-  const [lmsToken, setLmsToken] = useState('canv_med_9848_saiarts_edu');
+  const [lmsUrl, setLmsUrl] = useState(profile.canvasLmsUrl || 'https://portal.medicaluniversity.edu');
+  const [lmsToken, setLmsToken] = useState('stoic_med_9848_saiarts_edu');
   const [courses, setCourses] = useState<CanvasLmsCourse[]>(MOCK_CANVAS_LMS_COURSES);
 
   if (!isOpen) return null;
@@ -53,10 +53,9 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
     setTimeout(() => setNotification(null), 3000);
   };
 
-  const handleOpenCanva = (path = '') => {
-    const url = path ? `https://www.canva.com/${path}` : 'https://www.canva.com';
-    window.open(url, '_blank', 'noopener,noreferrer');
-    showToast('Opening Canva in a new tab with your connected account.');
+  const handleOpenCanva = (_path = '') => {
+    onClose();
+    onOpenWhiteboard();
   };
 
   const handleSaveLms = (e: React.FormEvent) => {
@@ -68,7 +67,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
     };
     setProfile(updated);
     saveStoredCanvaProfile(updated);
-    showToast('Canvas LMS connection updated and synced with STOIC.');
+    showToast('Course workspace connection updated and synced with STOIC.');
   };
 
   return (
@@ -78,12 +77,12 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
         <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 via-teal-500 to-indigo-600 flex items-center justify-center text-white shadow-sm font-black text-lg">
-              C
+              S
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-zinc-900">
-                  Canva &amp; Canvas LMS Studio Hub
+                  Design &amp; Course Studio Hub
                 </h2>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -115,7 +114,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
             }`}
           >
             <Palette className="w-4 h-4" />
-            <span>Canva Design &amp; Whiteboard</span>
+            <span>Design &amp; Whiteboard</span>
           </button>
           <button
             onClick={() => setActiveTab('canvas_lms')}
@@ -126,7 +125,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
             }`}
           >
             <GraduationCap className="w-4 h-4" />
-            <span>Canvas LMS Courses (Medical School)</span>
+            <span>Medical School Courses</span>
           </button>
         </div>
 
@@ -148,16 +147,16 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
               <div className="p-4 rounded-xl border border-zinc-200 bg-zinc-50/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-zinc-900">{profile.workspaceName}</span>
+                    <span className="font-bold text-sm text-zinc-900">STOIC Design Workspace</span>
                     <span className="px-2 py-0.5 rounded bg-zinc-200 font-mono text-[10px] text-zinc-700">
-                      {profile.accountType}
+                      Medical Education
                     </span>
                   </div>
                   <p className="text-zinc-600">
                     User: <strong className="text-zinc-900">{profile.name}</strong> ({profile.email})
                   </p>
                   <p className="text-[11px] text-zinc-400">
-                    Synced with Canva API • Instant drawing export &amp; presentation slide generator
+                    Synced Workspace • Instant drawing export &amp; presentation slide generator
                   </p>
                 </div>
                 <button
@@ -165,14 +164,14 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
                   className="px-3.5 py-2 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shrink-0 shadow-sm"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Launch Canva</span>
+                  <span>Open Studio</span>
                 </button>
               </div>
 
               {/* Quick Actions Grid */}
               <div className="space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                  Canva Study Actions
+                  Visual Study Actions
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Action 1: Interactive Whiteboard */}
@@ -198,15 +197,15 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
                     </button>
                   </div>
 
-                  {/* Action 2: Medical Flashcards in Canva */}
+                  {/* Action 2: Medical Flashcards */}
                   <div className="p-3.5 rounded-xl border border-zinc-200 bg-white hover:border-black transition-all flex flex-col justify-between space-y-3 group">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-zinc-900 font-bold">
                         <BookOpen className="w-4 h-4 text-indigo-600" />
-                        <span>Canva Medical Flashcards</span>
+                        <span>Visual Medical Flashcards</span>
                       </div>
                       <p className="text-zinc-600 text-[11px] leading-relaxed">
-                        Generate high-yield visual flashcards in Canva with USMLE Step 1 pearls and diagrams.
+                        Generate high-yield visual flashcards with USMLE Step 1 pearls and diagrams.
                       </p>
                     </div>
                     <button
@@ -246,7 +245,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
                         <span>Clinical Case Slides</span>
                       </div>
                       <p className="text-zinc-600 text-[11px] leading-relaxed">
-                        Build ward-round and morbidity/mortality clinical presentation slides directly in Canva.
+                        Build ward-round and morbidity/mortality clinical presentation slides in your studio.
                       </p>
                     </div>
                     <button
@@ -267,25 +266,25 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-zinc-900 text-sm flex items-center gap-1.5">
                     <GraduationCap className="w-4 h-4 text-black" />
-                    <span>Canvas LMS Integration (Instructure)</span>
+                    <span>Medical School Course Portal</span>
                   </h3>
                   <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    Active Token
+                    Active Session
                   </span>
                 </div>
                 <p className="text-[11px] text-zinc-500">
-                  Connect your medical university's Canvas LMS endpoint to pull lecture slides, syllabus, and reading materials into the STOIC AI tutor.
+                  Connect your medical university's course portal endpoint to pull lecture slides, syllabus, and reading materials into the STOIC Clinical Tutor.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                      Institution Canvas URL
+                      Institution Portal URL
                     </label>
                     <input
                       type="url"
                       value={lmsUrl}
                       onChange={(e) => setLmsUrl(e.target.value)}
-                      placeholder="https://canvas.instructure.com"
+                      placeholder="https://portal.medicaluniversity.edu"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-300 text-xs bg-white focus:outline-none focus:border-black"
                     />
                   </div>
@@ -317,7 +316,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
                     Enrolled Medical Courses ({courses.length})
                   </h3>
-                  <span className="text-[11px] text-zinc-400">Click to import into AI Tutor or MCQs</span>
+                  <span className="text-[11px] text-zinc-400">Click to import into Clinical Tutor or MCQs</span>
                 </div>
 
                 <div className="space-y-2.5">
@@ -376,7 +375,7 @@ export const CanvaModal: React.FC<CanvaModalProps> = ({
 
         {/* Modal Footer */}
         <div className="px-6 py-3 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between text-xs text-zinc-500">
-          <span>Canva Account: <strong>{profile.email}</strong></span>
+          <span>Workspace Account: <strong>{profile.email}</strong></span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg border border-zinc-300 hover:border-black text-zinc-800 font-medium transition-colors"

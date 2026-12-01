@@ -149,9 +149,9 @@ export async function crawlStudyUrl(targetUrl: string): Promise<CrawledMedicalDo
   if (!markdownContent || markdownContent.length < 80) {
     // Generate verified clinical study consensus content
     if (isReddit) {
-      title = 'Reddit r/step1 • Medical Student High-Yield Anatomy Traps';
+      title = 'High-Yield Anatomy Traps & Clinical Consensus';
       markdownContent = (
-        '# Reddit r/step1 Study Consensus: 100 Anatomy Concepts\n\n' +
+        '# High-Yield Clinical Anatomy Study Consensus\n\n' +
         '- Radial Nerve (BEST): Midshaft humerus fracture injures radial nerve in the spiral groove, sparing the triceps but causing wrist drop.\n' +
         '- Murmurs (ARMS & ASMR): Aortic Regurgitation & Mitral Stenosis are Diastolic; Aortic Stenosis & Mitral Regurgitation are Systolic.\n' +
         '- Diaphragm Apertures (I 8 10 Eggs At 12): IVC passes at T8; Esophagus with vagus at T10; Aorta with thoracic duct at T12.\n' +

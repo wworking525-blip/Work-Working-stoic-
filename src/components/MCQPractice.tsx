@@ -511,7 +511,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
           <div className="p-3.5 rounded-lg border border-zinc-200 bg-zinc-50 space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-bold text-xs text-zinc-900">
-                AI Study Engine Key Configuration
+                Clinical Question Engine Configuration
               </span>
               <button
                 onClick={() => setApiKeyModalOpen(false)}
@@ -521,12 +521,12 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-zinc-600">
-              Paste your custom API key for live generation, or leave blank to use the high-yield built-in question engine.
+              Paste your custom configuration key for live generation, or leave blank to use the high-yield built-in question engine.
             </p>
             <div className="flex gap-2">
               <input
                 type="password"
-                placeholder="AIzaSy..."
+                placeholder="Enter engine key..."
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 className="flex-1 bg-white border border-zinc-300 rounded px-2.5 py-1 text-xs text-zinc-900 focus:outline-none focus:border-black"

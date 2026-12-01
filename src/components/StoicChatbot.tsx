@@ -37,7 +37,7 @@ export const StoicChatbot: React.FC<StoicChatbotProps> = ({
       id: 'init-1',
       role: 'assistant',
       content:
-        `Hello! I am your STOIC Chat Box AI Study Buddy, grounded in clinical anatomy, physiological mechanisms, and peer-reviewed biomedical literature.
+        `Hello! I am your STOIC Clinical Study Assistant, grounded in clinical anatomy, physiological mechanisms, and peer-reviewed biomedical literature.
 
 Ask me anything about 3D structural layers, mechanical assembly, board exam clinical correlations, or your uploaded notes!`,
       timestamp: 'Just now',
@@ -94,7 +94,7 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to get AI reply.');
+        throw new Error(data.error || 'Failed to get study assistant reply.');
       }
 
       const botMsg: Message = {
@@ -110,7 +110,7 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
       const errorMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: `Error: ${err.message || 'Unable to connect to AI study service. Please check server status.'}`,
+        content: `Error: ${err.message || 'Unable to connect to study service. Please check server status.'}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -132,13 +132,13 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
         <div className="max-w-2xl">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/30 mb-3">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>STOIC Clinical AI Intelligence</span>
+            <span>STOIC Clinical Intelligence</span>
           </div>
           <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight mb-2">
             STOIC Chat Box
           </h2>
           <p className="text-slate-300 text-sm md:text-base leading-relaxed">
-            Multi-modal medical AI assistant equipped with PubMed and Europe PMC
+            Multi-modal medical study assistant equipped with PubMed and Europe PMC
             literature grounding, first-principles clinical explanations, and
             high-yield board exam guidance.
           </p>

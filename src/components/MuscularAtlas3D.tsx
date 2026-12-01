@@ -476,12 +476,15 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
     let disposed = false;
     let initialized = false;
     let cleanupViewer: (() => void) | null = null;
+    let mountRafId: number | null = null;
+    let mountObserver: ResizeObserver | null = null;
 
     const initViewer = () => {
       if (disposed || initialized) return;
       const rect = container.getBoundingClientRect();
       if (rect.width < 12 || rect.height < 12) return;
       initialized = true;
+      mountObserver?.disconnect();
 
       const safe = createSafeWebGLRenderer(canvas, { alpha: false });
       if (!safe.renderer) {
@@ -808,17 +811,31 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
       canvas.addEventListener('pointerup', onPointerUp);
 
       const handleCanvasResize = () => {
+        if (disposed) return;
         const b = container.getBoundingClientRect();
         const w = Math.floor(b.width);
         const h = Math.floor(b.height);
         if (w < 10 || h < 10) return;
+
+        const curSize = new THREE.Vector2();
+        renderer.getSize(curSize);
+        if (Math.abs(curSize.x - w) < 2 && Math.abs(curSize.y - h) < 2) return;
+
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
         invalidate();
       };
-      const ro = new ResizeObserver(handleCanvasResize);
+      let resizeRafId: number | null = null;
+      const ro = new ResizeObserver(() => {
+        if (disposed || resizeRafId !== null) return;
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          handleCanvasResize();
+        });
+      });
       ro.observe(container);
+      invalidate();
 
       const onContextLost = (e: Event) => {
         e.preventDefault();
@@ -940,6 +957,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
 
       cleanupViewer = () => {
         if (frameHandle) cancelAnimationFrame(frameHandle);
+        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
         if (syncTimerHandle) clearTimeout(syncTimerHandle);
         ro.disconnect();
         controls.removeEventListener('change', onControlsChange);
@@ -961,13 +979,20 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
       };
     };
 
-    const mountObserver = new ResizeObserver(() => initViewer());
+    mountObserver = new ResizeObserver(() => {
+      if (disposed || initialized || mountRafId !== null) return;
+      mountRafId = requestAnimationFrame(() => {
+        mountRafId = null;
+        initViewer();
+      });
+    });
     mountObserver.observe(container);
     initViewer();
 
     return () => {
       disposed = true;
-      mountObserver.disconnect();
+      if (mountRafId !== null) cancelAnimationFrame(mountRafId);
+      mountObserver?.disconnect();
       cleanupViewer?.();
     };
   }, [manifest, retryToken, fitBoxDistance, moveCameraToBounds, selectRegionEntry, updateAppearance]);
@@ -1224,7 +1249,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                 </p>
               </div>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                MeshBVH
+                Interactive 3D
               </span>
             </div>
 
@@ -1303,7 +1328,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                     className="w-full py-1.5 px-2.5 bg-black hover:bg-zinc-800 text-white rounded text-xs font-semibold flex items-center justify-center gap-1.5"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    <span>Ask AI Tutor about {activeMuscleMeta.name}</span>
+                    <span>Ask Clinical Tutor about {activeMuscleMeta.name}</span>
                   </button>
                   {matchedExercises.length > 0 && (
                     <button
@@ -1377,7 +1402,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
           </div>
 
           <div className="text-[10px] text-zinc-500 border-t border-zinc-100 pt-2 leading-snug">
-            Integrated from <b>github.com/SirwanAfifi/anatomy-atlas</b> &amp; <b>Z-Anatomy</b> (CC BY-SA 4.0) + <b>Free Exercise DB</b> (Unlicense).
+            18 Anatomical Muscle Families • 126 Subdivisions • Paired Exercise Library
           </div>
         </aside>
       </div>

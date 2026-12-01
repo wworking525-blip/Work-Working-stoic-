@@ -87,10 +87,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       description: 'Full 26-part Master Knolling Kit, unlimited USMLE MCQs, and flywheel biomechanics.',
       features: [
         'Complete 26-Part Master Knolling Kit with 90° organized deconstruction',
-        'Unlimited AI-generated USMLE question sets with verified quote citations',
+        'Unlimited USMLE question sets with verified quote citations',
         'STOIC 2-speaker medical audio podcast & deep summaries',
         'Full Flywheel Kinematic Physics & dual bearing stress analysis',
-        'Persistent Firestore Cloud Database synchronization across devices',
+        'Persistent Cloud Database synchronization across devices',
         'Priority STOIC clinical reasoning engine',
       ],
       cta: 'Upgrade to PRO',
