@@ -10,6 +10,7 @@ import {
   searchZAnatomyCatalog,
   isMaleSpecificAnatomyMesh,
   isFemaleSpecificAnatomyName,
+  FEMALE_REPRODUCTIVE_SEARCH_ENTRIES,
 } from './zAnatomyCatalog.ts';
 
 describe('zAnatomyCatalog', () => {
@@ -80,9 +81,9 @@ describe('zAnatomyCatalog', () => {
       }
     );
 
-    // 4 Z-Anatomy items + 7 female reproductive entries
-    assert.equal(catalog.length, 11);
-    const femurHits = searchZAnatomyCatalog(catalog, 'fem', 5);
+    // 4 Z-Anatomy items + curated HuBMAP & mammary female entries
+    assert.equal(catalog.length, 4 + FEMALE_REPRODUCTIVE_SEARCH_ENTRIES.length);
+    const femurHits = searchZAnatomyCatalog(catalog, 'femur', 5);
     assert.equal(femurHits.length, 2);
     assert.ok(femurHits[0].displayName.startsWith('Femur'));
 
@@ -91,7 +92,7 @@ describe('zAnatomyCatalog', () => {
     assert.equal(latinHits[0].displayName, 'Facial nerve (Left)');
 
     const uterusHits = searchZAnatomyCatalog(catalog, 'uterus', 5);
-    assert.ok(uterusHits.some((e) => e.rawName === 'Uterus'));
+    assert.ok(uterusHits.some((e) => /uterus/i.test(e.displayName)));
   });
 
   it('identifies sex-specific pelvic structures and resolves female metadata', () => {

@@ -1,11 +1,24 @@
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Navbar, ActiveTab } from './components/Navbar';
+import React, { useState, useCallback, useEffect, Suspense, lazy } from 'react';
+import { Navbar, ActiveTab, SyncPillStatus } from './components/Navbar';
 import { FrontHub } from './components/FrontHub';
+import { StoicAuthModal } from './components/StoicAuthModal';
+import { StoicUpgradeModal } from './components/StoicUpgradeModal';
 import { ANATOMICAL_SYSTEMS, AnatomySystem } from './utils/anatomyData';
-import { UserProfile, loadUserFromStorage, saveUserToStorage } from './utils/userStore';
-import { CanvasLmsCourse } from './utils/canvaIntegration';
-import { auth, onAuthStateChanged, testConnection, fetchUserProfileFromFirestore, syncUserProfileToFirestore } from './utils/firebase';
 import { ShieldCheck } from 'lucide-react';
+import {
+  type StoicProfile,
+  loadCachedProfile,
+  resolveEffectiveTier,
+  loadCachedQuestionBank,
+  loadDailyUploadQuota,
+  canPerformNoteToMcqUpload,
+  getPendingSyncCount,
+  isProTier,
+} from './utils/stoicOfflineStore';
+import {
+  fetchAndCacheProfile,
+  syncOfflineQuestionBank,
+} from './utils/stoicSupabase';
 
 const AnatomyExplorer = lazy(() =>
   import('./components/AnatomyExplorer').then((m) => ({ default: m.AnatomyExplorer }))
@@ -16,34 +29,10 @@ const StoicTutor = lazy(() =>
 const MCQPractice = lazy(() =>
   import('./components/MCQPractice').then((m) => ({ default: m.MCQPractice }))
 );
-const BiomedicalPapers = lazy(() =>
-  import('./components/BiomedicalPapers').then((m) => ({ default: m.BiomedicalPapers }))
-);
-const StoicChatbot = lazy(() =>
-  import('./components/StoicChatbot').then((m) => ({ default: m.StoicChatbot }))
-);
-const StudyCanvasWhiteboard = lazy(() =>
-  import('./components/StudyCanvasWhiteboard').then((m) => ({ default: m.StudyCanvasWhiteboard }))
-);
-const AdaptiveKILearning = lazy(() =>
-  import('./components/AdaptiveKILearning').then((m) => ({ default: m.AdaptiveKILearning }))
-);
-const AuthModal = lazy(() =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
-);
-const GoogleNotesModal = lazy(() =>
-  import('./components/GoogleNotesModal').then((m) => ({ default: m.GoogleNotesModal }))
-);
-const PaymentModal = lazy(() =>
-  import('./components/PaymentModal').then((m) => ({ default: m.PaymentModal }))
-);
-const CanvaModal = lazy(() =>
-  import('./components/CanvaModal').then((m) => ({ default: m.CanvaModal }))
-);
 
 const TabLoadingFallback = () => (
-  <div className="py-16 flex flex-col items-center justify-center gap-3 text-xs text-zinc-500 font-mono">
-    <div className="w-6 h-6 border-2 border-zinc-900 border-t-transparent rounded-full animate-spin" />
+  <div className="py-16 flex flex-col items-center justify-center gap-3 text-xs text-[#888888] font-mono">
+    <div className="w-6 h-6 border-2 border-[#FFFFFF] border-t-transparent rounded-full animate-spin" />
     <span>Loading clinical module...</span>
   </div>
 );
@@ -51,7 +40,6 @@ const TabLoadingFallback = () => (
 export default function App() {
   const [activeTab, setActiveTabState] = useState<ActiveTab>('front');
   const [visitedTabs, setVisitedTabs] = useState<Set<ActiveTab>>(() => new Set(['front']));
-  const [currentUser, setCurrentUser] = useState<UserProfile>(loadUserFromStorage());
 
   const setActiveTab = useCallback((tab: ActiveTab) => {
     setActiveTabState(tab);
@@ -63,41 +51,74 @@ export default function App() {
     });
   }, []);
 
-  // Modals state
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [googleNotesModalOpen, setGoogleNotesModalOpen] = useState(false);
-  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
-  const [canvaModalOpen, setCanvaModalOpen] = useState(false);
+  // Offline-first Supabase profile, subscription license, and sync state
+  const [profile, setProfile] = useState<StoicProfile>(() => loadCachedProfile());
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [syncStatus, setSyncStatus] = useState<SyncPillStatus>('offline-ready');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getPendingSyncCount());
+  const [cachedBankCount, setCachedBankCount] = useState<number>(() => loadCachedQuestionBank().length);
+  const [quotaTick, setQuotaTick] = useState<number>(0);
 
-  // Test persistent Firestore connection on startup & sync user
-  useEffect(() => {
-    testConnection().catch(console.error);
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser) {
-        try {
-          const remoteProfile = await fetchUserProfileFromFirestore();
-          if (remoteProfile) {
-            setCurrentUser(remoteProfile);
-            saveUserToStorage(remoteProfile);
-          } else {
-            // Initial sync to Firestore
-            await syncUserProfileToFirestore(currentUser);
-          }
-        } catch (e) {
-          console.warn('Persistent database profile sync status:', e);
-        }
-      }
-    });
-    return () => unsubscribe();
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+
+  const effectiveTier = resolveEffectiveTier(profile);
+
+  const refreshLocalCounters = useCallback(() => {
+    setPendingSyncCount(getPendingSyncCount());
+    setCachedBankCount(loadCachedQuestionBank().length);
+    setQuotaTick((n) => n + 1);
   }, []);
 
-  // Shared study context across modules
+  const performFullSync = useCallback(async () => {
+    const currentlyOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setIsOnline(currentlyOnline);
+    if (!currentlyOnline) {
+      setSyncStatus('offline-ready');
+      refreshLocalCounters();
+      return;
+    }
+
+    setSyncStatus('syncing');
+    try {
+      const profRes = await fetchAndCacheProfile();
+      setProfile(profRes.profile);
+      const bankRes = await syncOfflineQuestionBank();
+      setCachedBankCount(bankRes.totalBankCount);
+      setPendingSyncCount(getPendingSyncCount());
+      setSyncStatus(bankRes.status === 'synced' || profRes.source === 'supabase' ? 'synced' : 'offline-ready');
+    } catch {
+      setSyncStatus('offline-ready');
+    }
+  }, [refreshLocalCounters]);
+
+  useEffect(() => {
+    void performFullSync();
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void performFullSync();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('offline-ready');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [performFullSync]);
+
+  // Shared study context across 3D Anatomy, Clinical Tutor, and MCQs
   const [currentSystem, setCurrentSystem] = useState<AnatomySystem>(ANATOMICAL_SYSTEMS[0]);
   const [studyMaterial, setStudyMaterial] = useState<string>(ANATOMICAL_SYSTEMS[0].sampleStudyNote);
   const [sourceName, setSourceName] = useState<string>('Pre-loaded: Skeletal Biomechanics');
   const [targetTopic, setTargetTopic] = useState<string>('');
-
-
 
   const handleUpdateMaterial = (newMaterial: string, newSourceName?: string) => {
     setStudyMaterial(newMaterial);
@@ -128,86 +149,48 @@ export default function App() {
     setActiveTab('tutor');
   };
 
-  const handleSendPaperToTutor = (abstractText: string, title: string) => {
-    const paperContent = `RESEARCH ARTICLE: ${title}\n\nPEER-REVIEWED ABSTRACT:\n${abstractText}`;
-    setStudyMaterial(paperContent);
-    setSourceName(`PubMed: ${title.slice(0, 45)}...`);
-    setTargetTopic(`Explain the clinical mechanisms and findings of: ${title}`);
-    setActiveTab('tutor');
-  };
-
-  const handleSendGoogleNoteToTutor = (content: string, title: string) => {
-    const noteContent = `STUDY NOTE: ${title}\n\n${content}`;
-    setStudyMaterial(noteContent);
-    setSourceName(`Study Note: ${title}`);
-    setTargetTopic(title);
-    setActiveTab('tutor');
-  };
-
-  const handleSendGoogleNoteToMCQ = (content: string, title: string) => {
-    const noteContent = `STUDY NOTE: ${title}\n\n${content}`;
-    setStudyMaterial(noteContent);
-    setSourceName(`Study Note: ${title}`);
-    setActiveTab('mcq');
-  };
-
-  const handleIngestCourseToTutor = (course: CanvasLmsCourse) => {
-    const courseContent = `COURSE MODULE: ${course.code} - ${course.name} (${course.term})\n\nSYLLABUS & OVERVIEW:\n${course.syllabusSnippet}\n\nLECTURE MODULE NOTES:\n${course.sampleLectureNote}`;
-    setStudyMaterial(courseContent);
-    setSourceName(`Course: ${course.code}`);
-    setTargetTopic(`Explain the core clinical mechanisms from ${course.name} (${course.code})`);
-    setActiveTab('tutor');
-  };
-
-  const handleIngestCourseToMCQ = (course: CanvasLmsCourse) => {
-    const courseContent = `COURSE MODULE: ${course.code} - ${course.name}\n\n${course.sampleLectureNote}`;
-    setStudyMaterial(courseContent);
-    setSourceName(`Course: ${course.code}`);
-    setActiveTab('mcq');
-  };
-
-  const handleLoginSuccess = (user: UserProfile) => {
-    setCurrentUser(user);
-    saveUserToStorage(user);
-  };
+  // Compute quota badge label cleanly
+  void quotaTick;
+  const uploadCheck = canPerformNoteToMcqUpload(effectiveTier, loadDailyUploadQuota());
+  const remainingUploadsLabel = isProTier(effectiveTier)
+    ? 'Unlimited Pro MCQs'
+    : `${uploadCheck.remaining}/2 Free Note MCQs Today`;
 
   return (
-    <div className="min-h-screen bg-white text-zinc-900 flex flex-col font-sans">
-      {/* Global Navigation Bar */}
+    <div className="min-h-screen bg-[#000000] text-[#FFFFFF] flex flex-col font-sans">
       <Navbar
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        currentUser={currentUser}
-        onOpenAuth={() => setAuthModalOpen(true)}
-        onOpenGoogleNotes={() => setGoogleNotesModalOpen(true)}
-        onOpenPayment={() => setPaymentModalOpen(true)}
-        onOpenCanva={() => setCanvaModalOpen(true)}
         onSelectSystemFromSearch={(sys) => {
           setCurrentSystem(sys);
           setStudyMaterial(sys.sampleStudyNote);
           setSourceName(`System Note: ${sys.name}`);
         }}
+        profile={profile}
+        effectiveTier={effectiveTier}
+        isOnline={isOnline}
+        syncStatus={syncStatus}
+        pendingSyncCount={pendingSyncCount}
+        onManualSync={() => void performFullSync()}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenUpgrade={() => setUpgradeModalOpen(true)}
       />
 
-      {/* Main Content Viewport: Lazy-Mount on First Visit & Preserve State Once Visited */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <div className={activeTab === 'front' ? 'block' : 'hidden'}>
           <FrontHub
-            user={currentUser}
             onNavigate={setActiveTab}
-            onNavigateToAnatomy={() => setActiveTab('anatomy')}
-            onNavigateToTutor={() => setActiveTab('tutor')}
-            onNavigateToMCQ={() => setActiveTab('mcq')}
-            onNavigateToPapers={() => setActiveTab('papers')}
-            onNavigateToCanvas={() => setActiveTab('canvas')}
             onSelectSystem={(sys) => {
               setCurrentSystem(sys);
               setStudyMaterial(sys.sampleStudyNote);
               setSourceName(`System Note: ${sys.name}`);
               setActiveTab('anatomy');
             }}
-            onOpenGoogleNotes={() => setGoogleNotesModalOpen(true)}
+            effectiveTier={effectiveTier}
+            cachedBankCount={cachedBankCount}
+            remainingUploadsLabel={remainingUploadsLabel}
             onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenUpgrade={() => setUpgradeModalOpen(true)}
           />
         </div>
 
@@ -224,17 +207,6 @@ export default function App() {
                 onSelectSystemForTutor={handleSelectSystemForTutor}
                 onSelectSystemForMCQ={handleSelectSystemForMCQ}
                 onAskTutorWithTopic={handleAskTutorWithTopic}
-                onOpenCanvasWhiteboard={() => setActiveTab('canvas')}
-              />
-            </div>
-          )}
-
-          {visitedTabs.has('adaptive') && (
-            <div className={activeTab === 'adaptive' ? 'block' : 'hidden'}>
-              <AdaptiveKILearning
-                userId={currentUser.id || 'usr-1'}
-                onNavigateToAnatomy={() => setActiveTab('anatomy')}
-                onOpenWhiteboard={() => setActiveTab('canvas')}
               />
             </div>
           )}
@@ -259,119 +231,73 @@ export default function App() {
               <MCQPractice
                 material={studyMaterial}
                 systemName={sourceName || currentSystem.name}
+                effectiveTier={effectiveTier}
+                yearTag={profile.year_of_study || '1st Year'}
                 onOpenTutor={() => setActiveTab('tutor')}
                 onUpdateMaterial={handleUpdateMaterial}
+                onOpenUpgrade={() => setUpgradeModalOpen(true)}
+                onOfflineDataChanged={() => {
+                  refreshLocalCounters();
+                  if (typeof navigator !== 'undefined' && navigator.onLine) {
+                    void performFullSync();
+                  }
+                }}
               />
-            </div>
-          )}
-
-          {visitedTabs.has('papers') && (
-            <div className={activeTab === 'papers' ? 'block' : 'hidden'}>
-              <BiomedicalPapers onSendToTutor={handleSendPaperToTutor} />
-            </div>
-          )}
-
-          {visitedTabs.has('chat') && (
-            <div className={activeTab === 'chat' ? 'block' : 'hidden'}>
-              <StoicChatbot
-                currentSystem={currentSystem}
-                uploadedMaterial={studyMaterial}
-              />
-            </div>
-          )}
-
-          {visitedTabs.has('canvas') && (
-            <div className={activeTab === 'canvas' ? 'block' : 'hidden'}>
-              {activeTab === 'canvas' && (
-                <StudyCanvasWhiteboard
-                  onSendToTutor={handleAskTutorWithTopic}
-                  onSendToMCQ={(topic) => {
-                    setTargetTopic(topic);
-                    setActiveTab('mcq');
-                  }}
-                  onSaveToNotes={(title, content) => {
-                    handleSendGoogleNoteToTutor(content, title);
-                  }}
-                />
-              )}
             </div>
           )}
         </Suspense>
       </main>
 
-      {/* Lazy-Mounted Modals */}
-      <Suspense fallback={null}>
-        {canvaModalOpen && (
-          <CanvaModal
-            isOpen={canvaModalOpen}
-            onClose={() => setCanvaModalOpen(false)}
-            onOpenWhiteboard={() => setActiveTab('canvas')}
-            onIngestCourseToTutor={handleIngestCourseToTutor}
-            onIngestCourseToMCQ={handleIngestCourseToMCQ}
-          />
-        )}
-
-        {authModalOpen && (
-          <AuthModal
-            isOpen={authModalOpen}
-            onClose={() => setAuthModalOpen(false)}
-            currentUser={currentUser}
-            onLoginSuccess={handleLoginSuccess}
-          />
-        )}
-
-        {googleNotesModalOpen && (
-          <GoogleNotesModal
-            isOpen={googleNotesModalOpen}
-            onClose={() => setGoogleNotesModalOpen(false)}
-            onSendToTutor={handleSendGoogleNoteToTutor}
-            onSendToMCQ={handleSendGoogleNoteToMCQ}
-          />
-        )}
-
-        {paymentModalOpen && (
-          <PaymentModal
-            isOpen={paymentModalOpen}
-            onClose={() => setPaymentModalOpen(false)}
-            currentUser={currentUser}
-            onUpdateUser={(updated) => {
-              setCurrentUser(updated);
-              saveUserToStorage(updated);
-            }}
-          />
-        )}
-      </Suspense>
-
-      {/* Minimalist Monochrome Footer */}
-      <footer className="border-t border-zinc-200 bg-white py-6 px-4 text-xs text-zinc-500 mt-12">
+      <footer className="border-t border-[#262626] bg-[#000000] py-6 px-4 text-xs text-[#888888] mt-12">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded bg-black text-white font-bold text-xs flex items-center justify-center">
+            <div className="w-5 h-5 rounded bg-[#FFFFFF] text-[#000000] font-black text-xs flex items-center justify-center">
               S
             </div>
-            <span className="font-bold text-zinc-900">
-              STOIC
-            </span>
+            <span className="font-bold text-[#FFFFFF]">Stoic</span>
             <span>•</span>
-            <span>3D Anatomy, Strict Grounded Tutor &amp; USMLE Simulators</span>
+            <span>Offline-First 3D Anatomy, Clinical Tutor &amp; Board MCQs</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#888888]">
             <span className="flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-zinc-900" />
-              <span>Grounded Evidence Citations</span>
+              <ShieldCheck className="w-3.5 h-3.5 text-[#FFFFFF]" />
+              <span>Zero External Paid AI APIs</span>
             </span>
             <span>•</span>
-            <span>Study Notes Sync</span>
+            <span>Local License Caching</span>
             <span>•</span>
-            <span>PubMed Literature Grounded</span>
+            <span>Supabase Self-Upskilling Sync</span>
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto mt-4 pt-4 border-t border-zinc-100 text-[10px] text-zinc-400 leading-relaxed">
-          Disclaimer: STOIC is an interactive medical &amp; biomechanical education platform designed for students, residents, and instructors. Content is synthesized from uploaded materials, peer-reviewed literature, standard anatomical texts, and physical principles.
+        <div className="max-w-7xl mx-auto mt-4 pt-4 border-t border-[#121212] text-[10px] text-[#888888] leading-relaxed">
+          Disclaimer: Stoic is an offline-capable medical &amp; anatomical education platform designed for students and clinicians. Notes parsing, source-cited Q&amp;A, and MCQ synthesis run locally on your device.
         </div>
       </footer>
+
+      <StoicAuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        profile={profile}
+        effectiveTier={effectiveTier}
+        onProfileChange={(nextProfile) => {
+          setProfile(nextProfile);
+          void performFullSync();
+        }}
+        onOpenUpgrade={() => setUpgradeModalOpen(true)}
+      />
+
+      <StoicUpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        profile={profile}
+        effectiveTier={effectiveTier}
+        onProfileRefreshed={(nextProfile) => {
+          setProfile(nextProfile);
+          refreshLocalCounters();
+        }}
+      />
     </div>
   );
 }

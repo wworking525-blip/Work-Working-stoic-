@@ -18,91 +18,160 @@ export interface GeneratedMCQ {
   pearl: string;
 }
 
+function extractMaterialInsights(material: string): {
+  sentences: string[];
+  formulas: string[];
+  keyTerms: string[];
+} {
+  const clean = (material || '')
+    .replace(/--- PAGE \d+ ---/g, ' ')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const sentences = clean
+    .split(/(?<!\d)(?<=[.?!])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 28 && s.length <= 520);
+
+  const formulas: string[] = [];
+  const formulaRegex = /\b(?:Law of Laplace|Frank-Starling|Fick(?:'s)? law|Poiseuille(?:'s)? law|Winters(?:'s)? formula|Henneman size principle|Gate-control theory|Starling forces)[^.;)]*\)?/gi;
+  const matched = clean.match(formulaRegex) || [];
+  for (const m of matched) {
+    if (!formulas.some((f) => f.toLowerCase() === m.toLowerCase())) {
+      formulas.push(m.trim());
+    }
+  }
+
+  const termMatches = clean.match(/\b([A-Z][a-zA-Z0-9-]+(?:\s+[A-Z][a-zA-Z0-9-]+){0,2})\b/g) || [];
+  const seenTerms = new Set<string>();
+  const keyTerms: string[] = [];
+  for (const t of termMatches) {
+    if (t.length < 3) continue;
+    if (/^(The|This|That|These|Those|During|According|Based|Under|Within|When|Where|While|Because|Conversely|Since|Although|Following|However|Consequently|In|On|At|For|STOIC|Hz|mV|ms|mmHg)$/.test(t)) continue;
+    const low = t.toLowerCase();
+    if (seenTerms.has(low)) continue;
+    seenTerms.add(low);
+    keyTerms.push(t);
+    if (keyTerms.length >= 6) break;
+  }
+
+  return { sentences, formulas, keyTerms };
+}
+
 /**
- * Generate a comprehensive First Principles explanation from medical text.
+ * Generate a comprehensive First Principles explanation grounded in the active study material.
  */
 export function generateFirstPrinciples(material: string, topic?: string): string {
   const title = topic || 'Human Anatomical & Physiological Mechanism';
-  
+  const { sentences, formulas, keyTerms } = extractMaterialInsights(material);
+  const coreLead =
+    sentences[0] ||
+    'Biological systems convert biochemical gradients into mechanical work, vascular perfusion, and selective homeostatic transport.';
+  const mechStep1 =
+    sentences[1] ||
+    'Sensory and autonomic receptors detect pressure, stretch, osmolarity, or depolarization changes across cellular boundaries.';
+  const mechStep2 =
+    sentences[2] ||
+    'Intracellular coupling (Ca2+, cAMP, ATP hydrolysis) drives sarcomere shortening, ion cotransport, or vascular recoil.';
+  const mechStep3 =
+    sentences[3] ||
+    'Active homeostatic recovery restores resting gradients and prevents tissue ischemia or edema.';
+
+  const termsLine =
+    keyTerms.length > 0 ? keyTerms.slice(0, 5).join(' • ') : 'Cellular Chassis • Membrane Potential • Gradient Flow • Autonomic Feedback';
+  const formulaLine =
+    formulas.length > 0
+      ? formulas.slice(0, 3).join(' | ')
+      : "Laplace's Law (T = P·r / 2h) & Poiseuille Flow (ΔP = Q × R)";
+
   return `# FIRST PRINCIPLES BREAKDOWN: ${title.toUpperCase()}
 
-## 1. The Core Intuitive Idea
-At its most fundamental level, this biological mechanism functions as a specialized physical transducer: transforming chemical and biochemical gradients into directional work, mechanical motion, and selective mass transport to maintain homeostasis against entropic breakdown.
+## 1. The Core Intuitive Idea (From Your Active Material)
+${coreLead}
 
-## 2. Anatomical & Physiological Building Blocks
-* **The Structural Chassis:** Composed of specialized cellular matrices (such as osteoid bone lamellae, myofibrillar sarcomeres, or endothelial boundaries) that provide tensile and compressive resistance.
-* **The Active Kinetic Drivers:** Driven by biochemical ATP hydrolysis and trans-sarcolemmal ion fluxes (Na+, K+, Ca2+, Cl-) establishing resting membrane potentials of -70 to -90 mV.
-* **The Conductive Channels:** Precision luminal conduits lined by selective tight junctions (zonula occludens) that regulate fluid dynamics, shear stress, and resistance across serial vascular and visceral beds.
-* **The Feedback Circuitry:** Controlled by dual autonomic tone (sympathetic adrenergic vs. parasympathetic cholinergic) and negative endocrine hormonal loops that dynamically recalibrate set-points.
+## 2. Extracted Structural & Mechanistic Building Blocks
+* **Primary Concepts Detected:** ${termsLine}
+* **Quantitative Laws & Models:** ${formulaLine}
+* **Physiological Drivers:** Transmembrane ion gradients (Na+, K+, Ca2+, Cl-), hydrostatic vs. oncotic Starling forces, and autonomic or endocrine feedback loops maintain steady-state homeostasis against entropic stress.
+* **Conduit & Structural Design:** Compliant elastic vessels and hollow viscera absorb peak surges (Windkessel buffering) while rigid osteoid or dense fascia stabilize lever arms.
 
-## 3. The Step-by-Step Functional Cascade
-1. **Trigger & Depolarization:** An incoming neural stimulus or baroreceptor/chemoreceptor perturbation opens voltage-gated or ligand-gated channels.
-2. **Coupled Transduction:** Intracellular second messengers (such as cyclic AMP, IP3, and free cytosolic Ca2+) rise rapidly, unmasking active binding domains.
-3. **Mechanical Work Execution:** Cross-bridge cycling, hydrostatic pressure gradients, or osmotic concentration forces move fluid, eject blood, or articulate skeletal levers.
-4. **Relaxation & Repolarization:** Active ion pumps (SERCA, 3Na+/2K+ ATPase) consume metabolic ATP to sequester ions and reset resting tension.
+## 3. Step-by-Step Functional Cascade
+1. **Initiation & Signal Reception:** ${mechStep1}
+2. **Transduction & Pathway Execution:** ${mechStep2}
+3. **Systemic Integration & Compensation:** ${mechStep3}
 
 ## 4. Engineering & Mechanical Analogy
-Think of this anatomical system like a **closed hydraulic circuit with an accumulator, elastic Windkessel buffer, and pressure-relief valves**:
-* The central pump generates rhythmic volumetric displacement.
-* The elastic conduits (like the aorta and large arteries) act as a *Windkessel capacitor*, smoothing out turbulent systolic surges into continuous laminar diastolic perfusion.
-* The peripheral microvasculature functions like precision throttling valves, adjusting peripheral resistance according to local metabolic demands.
+Think of **${title}** like a **closed hydraulic circuit with feedback valves and an elastic pressure buffer**:
+* High-resistance segments dictate downstream pressure drop and wall stress.
+* Elastic reservoirs smooth turbulent peaks into continuous laminar perfusion.
+* Failure at any rate-limiting valve, transporter, or structural layer shifts equilibrium immediately toward decompensated pathology.
 
-## 5. Clinical Correlation & Board Pathology
-* When the structural framework fails (such as in osteogenesis imperfecta or Marfan fibrillin-1 mutations), mechanical compliance is lost, predisposing to catastrophic dissection or micro-fractures.
-* When active pumps or ion channels fail (such as in ischemic shock or channelopathies), intracellular calcium overload triggers cellular apoptosis and electromechanical dissociation.
-
-## 6. High-Yield 3-Line Board Recap
-* **Core Law:** Structure dictates mechanical leverage; pressure gradients drive fluid flow according to Poiseuille's law ($\Delta P = Q \times R$).
-* **Critical Trap:** Never confuse active work phases (systole, muscle contraction) with passive compliance recoil (diastole, elastic return).
-* **Clinical Anchor:** Target the rate-limiting enzymatic or receptor step (e.g., SA node Phase 4 If channels, renal Na-K-2Cl cotransporter) for therapeutic intervention.`;
+## 5. High-Yield Board & Exam Recap
+* **Primary Anchor:** ${coreLead.slice(0, 165)}
+* **Critical Board Trap:** Always verify whether a clinical change alters preload/pressure upstream vs. structural wall thickness or ion gradient downstream.`;
 }
 
 /**
- * Generate a simplified ELI5 explanation with high-yield memory mnemonics.
+ * Generate a simplified ELI5 explanation grounded directly in the active book or PDF text.
  */
 export function generateSimplifiedExplanation(material: string, topic?: string): string {
   const title = topic || 'Medical Concept';
+  const { sentences, keyTerms } = extractMaterialInsights(material);
+  const plainSummary =
+    sentences[0] ||
+    'Your body works like a self-balancing smart city where fluid pressure, electrical signals, and structural levers constantly talk to one another.';
+  const secondPoint =
+    sentences[1] ||
+    'Cells keep specialized channels open just long enough to move oxygen, electrolytes, or mechanical force in one clean direction.';
+  const thirdPoint =
+    sentences[2] ||
+    'When a barrier thickens, a vessel narrows, or an ion transporter gets blocked, backup pressure causes clinical symptoms.';
+
   return `# SIMPLIFIED (ELI5) BREAKDOWN: ${title.toUpperCase()}
 
 ### The "Explain It Like I'm Five" Version
-Imagine your body is a high-tech smart city. This system is like the main plumbing and electrical infrastructure keeping the lights on and water running cleanly 24/7.
+Imagine your body is a precision smart city trying to keep every neighborhood fed and powered without flooding the streets. Here is what your notes say in plain English: ${plainSummary}
 
 ### Why It Matters In Plain English
-* Without it, cells starve of oxygen within minutes and toxic metabolic garbage piles up.
-* It works completely on autopilot thanks to internal sensors that detect changes in pressure and chemistry before your brain even notices.
+* **Core Job:** ${plainSummary}
+* **How It Moves Things:** ${secondPoint}
+* **What Breaks In Disease:** ${thirdPoint}
 
 ### 3 Rules To Never Forget
-1. **Fluid always flows from high pressure to low pressure:** If pressure builds up behind a clogged or stiff valve, fluid leaks backward into lungs or legs.
-2. **Calcium is the master key:** Calcium unlocks muscle contraction; without calcium sequestration, muscles stay permanently cramped.
-3. **Form follows function:** Large hollow chambers are built to hold volume; thick muscular walls are built to generate high pressure.
+1. **Key anchors in this chapter:** ${keyTerms.length > 0 ? keyTerms.join(', ') : 'Form, Gradient, and Homeostatic Feedback'}.
+2. **Flow follows pressure and open gates:** Narrowing the pipe raises upstream stress; blocking a transporter dumps solute downstream.
+3. **Form always explains function:** Thick muscular walls build pressure, elastic pipes absorb shock, and thin membranes maximize fast diffusion.
 
-### High-Yield Memory Mnemonic
-* **"SALT, SUGAR, SEX"** - for the adrenal cortex layers from outside to inside:
-  * Zona **G**lomerulosa $\rightarrow$ Mineralocorticoids (**Salt** / Aldosterone)
-  * Zona **F**asciculata $\rightarrow$ Glucocorticoids (**Sugar** / Cortisol)
-  * Zona **R**eticularis $\rightarrow$ Androgens (**Sex** / DHEA)`;
+### High-Yield Memory Anchor
+* Tie every medical term in **${title}** to three questions: *(1) What drives it? (2) What direction does it flow? (3) What breaks when you block it?*`;
 }
 
 /**
- * Generate an authentic 2-speaker STOIC Deep Dive Audio Overview script.
+ * Generate an authentic 2-speaker STOIC Deep Dive Audio Overview script referencing the active text.
  */
 export function generatePodcastScript(material: string, topic?: string): string {
   const cleanTopic = topic || 'Human Anatomy & Biomechanical Assembly';
-  return `**Dr. Alex:** Welcome back to the STOIC Deep Dive! Today, we're taking a magnifying glass to ${cleanTopic}—and honestly, this is one of those topics where the sheer biomechanical elegance blows your mind once you look past the textbook jargon.
+  const { sentences, formulas } = extractMaterialInsights(material);
+  const anchorFact =
+    sentences[0] ||
+    'Every organ system operates as a coordinated mechanical and electrochemical cascade rather than an isolated list of facts.';
+  const deepMechanism =
+    sentences[1] ||
+    'Elastic recoil, selective membrane transporters, and autonomic feedback loops preserve organ perfusion under load.';
+  const lawRef = formulas[0] || 'Laplace wall stress and gradient-driven transport';
 
-**Dr. Taylor:** Totally agree, Alex. When students first look at this, they see a massive wall of Latin names and diagrams. But once you realize it's essentially high-performance mechanical engineering—pumps, lever arms, hydraulic dampeners, and elastic Windkessel chambers—everything just clicks into place.
+  return `**Dr. Alex:** Welcome back to the STOIC Deep Dive! Today, we're taking a magnifying glass to ${cleanTopic}—pulling directly from your active study source so every minute counts for exams.
 
-**Dr. Alex:** Exactly. Think about how the anatomical layers are stacked. On the outside, you have the compliant cutaneous barrier. Peel that back, and you hit the muscular actuators. Peel those back, and you find the rigid skeletal framework and the visceral organs suspended within negative-pressure cavities.
+**Dr. Taylor:** Let's anchor the big picture right away, Alex. Your source notes highlight a crucial starting rule: "${anchorFact}"
 
-**Dr. Taylor:** Right! And the physics here is brutal. For example, in the cardiovascular and musculoskeletal systems, every joint is classified as a first, second, or third-class lever. Your bicep flexing at the elbow? That's a classic third-class lever where the effort is between the fulcrum and the load. It trades force for lightning-fast angular velocity.
+**Dr. Alex:** Exactly—and once you lock that first principle in, all the downstream details stop feeling random. Look at the very next mechanism in the text: "${deepMechanism}"
 
-**Dr. Alex:** And look at what happens in the heart and great vessels. During ventricular systole, the left ventricle generates ~120 mmHg. But the ascending aorta doesn't just act like a stiff copper pipe—it acts like an elastic capacitor. It expands, stores kinetic energy, and then recoils during diastole to keep blood flowing while the heart is resting. That's the classic Windkessel effect!
+**Dr. Taylor:** Right! And notice how physics rules everything underneath—whether we're looking at ${lawRef}, cross-bridge cycling, or receptor-coupled second messengers. You can predict disease presentation just by asking what happens when the barrier thickens, the vessel constricts, or the transporter is inhibited.
 
-**Dr. Taylor:** And when that elasticity degrades—like in chronic hypertension or Marfan syndrome—the wall stress skyrockets according to the Law of Laplace ($T = P \times r / 2h$). That's where you get an aortic aneurysm or a tearing dissection radiating to the back.
+**Dr. Alex:** That's the quintessential board-exam move: don't memorize isolated symptoms in a vacuum. Connect the anatomical structure straight to its mechanical gradient and its compensatory feedback loop.
 
-**Dr. Alex:** Boom. That's a classic USMLE Step 1 question right there. Unequal blood pressures in the arms, sudden tearing chest pain, widened mediastinum on chest X-ray.
-
-**Dr. Taylor:** Bottom line: anatomy isn't just about memorizing names. It's about understanding how the mechanical assembly works together as a continuous kinematic chain. Master the mechanics, and the clinical pathology becomes intuitive.`;
+**Dr. Taylor:** Master those core sentences in ${cleanTopic}, and clinical vignettes on USMLE or university exams become pattern recognition on autopilot.`;
 }
 
 /**
@@ -130,7 +199,7 @@ function extractDynamicQuestionsFromText(text: string, systemName: string): Gene
 
   const extracted: GeneratedMCQ[] = [];
   const cleanText = text.replace(/[\r\n]+/g, ' ').trim();
-  const sentences = cleanText.split(/(?<=[.?!])\s+/).filter(s => s.trim().length > 25);
+  const sentences = cleanText.split(/(?<!\d)(?<=[.?!])\s+/).filter(s => s.trim().length > 25);
 
   // 1. Heart / Left Ventricle specific detection (directly addressing User Prompt 10)
   if (/left ventricle/i.test(cleanText)) {
@@ -316,28 +385,136 @@ function extractDynamicQuestionsFromText(text: string, systemName: string): Gene
     });
   }
 
-  // 7. General text sentence synthesis
-  sentences.slice(0, 5).forEach((sentence, idx) => {
-    if (sentence.length > 35 && sentence.length < 180 && !extracted.some(e => e.evidence === sentence)) {
-      const words = sentence.split(' ');
-      const keySubject = words.slice(0, 3).join(' ');
-      const o = shuffleMCQOptions([
-        `Accurately states that ${sentence.replace(/^[a-z]/, c => c.toLowerCase())}`,
-        `States that the mechanism is completely independent of ${keySubject}`,
-        `Reverses the physiological gradient, causing retrograde breakdown`,
-        `Attributes this specific function exclusively to non-human mammalian models`,
-      ], 0);
+  // 7. Renal Filtration, NKCC2 & Acid-Base parsing (Harvard Pathways)
+  if (/nkcc2|loop of henle|furosemide|glomerul|winters formula|acidosis/i.test(cleanText)) {
+    const sMatch =
+      sentences.find((s) => /nkcc2|loop of henle|furosemide|glomerul|winters/i.test(s)) ||
+      cleanText.slice(0, 140);
+    const o = shuffleMCQOptions([
+      'Thick ascending limb of the loop of Henle via the apical Na+/K+/2Cl- (NKCC2) cotransporter',
+      'Proximal convoluted tubule via apical SGLT2 sodium-glucose symport',
+      'Early distal convoluted tubule via the thiazide-sensitive NCC transporter',
+      'Medullary collecting duct via aldosterone-regulated ENaC channels',
+    ], 0);
+    extracted.push({
+      q: 'Based on the renal physiology module, where does the nephron establish the hypertonic medullary osmotic gradient inhibited by loop diuretics?',
+      options: o.shuffled,
+      answer: o.newAnswer,
+      level: 'medium',
+      why: 'The water-impermeable thick ascending limb actively reabsorbs Na+, K+, and 2Cl- via NKCC2 to build medullary hypertonicity, and furosemide blocks NKCC2 to abolish urine concentrating ability.',
+      evidence: sMatch,
+      pearl: 'NSAIDs constrict the afferent arteriole while ACE inhibitors dilate the efferent arteriole, dropping GFR synergistically.',
+    });
+  }
 
-      extracted.push({
-        q: `Regarding the principles outlined in your notes: "${sentence.slice(0, 75)}...", which statement represents the clinically confirmed truth?`,
-        options: o.shuffled,
-        answer: o.newAnswer,
-        level: idx % 2 === 0 ? 'medium' : 'clinical',
-        why: `This statement is directly verified by the source text: "${sentence}". The other options introduce false negatives or incorrect physiological directions.`,
-        evidence: sentence,
-        pearl: `Key board takeaway: Anchor ${keySubject} to its primary anatomical relationship and physiological mechanism.`,
-      });
-    }
+  // 8. Stanford Electrotherapy & Nerve Regeneration parsing
+  if (/rheobase|chronaxie|tens|henneman|wallerian|strength-duration/i.test(cleanText)) {
+    const sMatch =
+      sentences.find((s) => /rheobase|chronaxie|tens|henneman|wallerian/i.test(s)) ||
+      cleanText.slice(0, 140);
+    const o = shuffleMCQOptions([
+      'Chronaxie shifts upward and rightward (>10 ms) because denervated muscle fibers lack fast myelinated nodal sodium kinetics',
+      'Rheobase drops to zero while chronaxie shrinks below 0.01 ms due to hypermyelination',
+      'High-frequency TENS activates slow C-fibers to amplify nociceptive transmission in the dorsal horn',
+      'Voluntary contraction recruits large Type II fast-twitch fibers strictly before small Type I fibers',
+    ], 0);
+    extracted.push({
+      q: 'According to Stanford electrodiagnostic biophysics, how does lower motor neuron denervation alter the strength-duration excitability curve?',
+      options: o.shuffled,
+      answer: o.newAnswer,
+      level: 'clinical',
+      why: 'Denervated skeletal muscle displays a markedly prolonged chronaxie (time required to excite at twice rheobase current) compared with intact myelinated motor axons, shifting the curve upward and rightward.',
+      evidence: sMatch,
+      pearl: 'Conventional TENS selectively stimulates large A-beta afferents to close the substantia gelatinosa pain gate.',
+    });
+  }
+
+  // 9. Stanford Autonomic Pharmacology & Shock Hemodynamics parsing
+  if (/baroreceptor|pcwp|cardiogenic shock|distributive|septic shock|norepinephrine/i.test(cleanText)) {
+    const sMatch =
+      sentences.find((s) => /shock|baroreceptor|pcwp|norepinephrine|svr/i.test(s)) ||
+      cleanText.slice(0, 140);
+    const o = shuffleMCQOptions([
+      'High pulmonary capillary wedge pressure (PCWP), low cardiac output, and elevated systemic vascular resistance (SVR)',
+      'Low PCWP, preserved/elevated cardiac output, and markedly reduced SVR',
+      'Low PCWP, low cardiac output, and reduced SVR due to vagal hypertonicity',
+      'Normalized SVR with isolated elevation of mixed venous oxygen saturation',
+    ], 0);
+    extracted.push({
+      q: 'Which hemodynamic profile characterizes cardiogenic shock compared with distributive septic shock?',
+      options: o.shuffled,
+      answer: o.newAnswer,
+      level: 'hard',
+      why: 'Pump failure in cardiogenic shock causes blood to back up into the pulmonary venous circuit (raising PCWP), reducing cardiac output and driving sympathetic compensatory elevation in SVR.',
+      evidence: sMatch,
+      pearl: 'Warm septic shock shows low SVR + high/normal CO; hypovolemic shock shows low PCWP + high SVR.',
+    });
+  }
+
+  // 10. Stanford Lymphatics, Thoracic Duct & Immunity parsing
+  if (/thoracic duct|virchow|troisier|mhc class|splenic|pals|cisterna chyli/i.test(cleanText)) {
+    const sMatch =
+      sentences.find((s) => /thoracic duct|virchow|mhc|splenic|lymphatic/i.test(s)) ||
+      cleanText.slice(0, 140);
+    const o = shuffleMCQOptions([
+      'Thoracic duct draining abdominal and left-sided lymphatics into the left jugulosubclavian venous angle',
+      'Right lymphatic duct draining the entire subdiaphragmatic abdominal viscera',
+      'Splenic red pulp macrophages trafficking directly through the cisterna chyli to right supraclavicular nodes',
+      'Azygos venous tributaries emptying directly into the right brachiocephalic vein',
+    ], 0);
+    extracted.push({
+      q: 'Why does gastric or abdominal malignancy classically produce enlargement of the left supraclavicular Virchow lymph node?',
+      options: o.shuffled,
+      answer: o.newAnswer,
+      level: 'medium',
+      why: 'The thoracic duct originates at the cisterna chyli and drains all subdiaphragmatic and left-sided lymphatics into the left venous angle next to Virchow node.',
+      evidence: sMatch,
+      pearl: 'Right lymphatic duct drains only right head/neck, right upper limb, and right hemithorax.',
+    });
+  }
+
+  // 11. Dynamic concept-extraction MCQ synthesis for arbitrary uploaded books & PDFs
+  const candidateSentences = sentences.filter(
+    (s) =>
+      s.length >= 45 &&
+      s.length <= 240 &&
+      !/^--- PAGE|^STOIC\b/i.test(s) &&
+      !extracted.some((e) => e.evidence === s)
+  );
+
+  candidateSentences.slice(0, 6).forEach((sentence, idx) => {
+    const cleanSentence = sentence.replace(/\.$/, '').trim();
+    const colonParts = cleanSentence.split(/:\s+/);
+    const leadTerm =
+      colonParts.length > 1 && colonParts[0].length < 48
+        ? colonParts[0].trim()
+        : cleanSentence.split(/\s+/).slice(0, 4).join(' ');
+
+    const decoyPool = [
+      `Acts independently of physiological pressure or concentration gradients in the ${systemName}`,
+      `Reverses the normal homeostatic transport direction, inducing passive retrograde failure`,
+      `Occurs exclusively during post-mortem cellular autolysis rather than living organ function`,
+      `Eliminates all autonomic and endocrine feedback control across systemic tissues`,
+      `Functions without membrane receptors, transporters, or ATP-dependent coupling`,
+    ];
+
+    const decoys = [
+      decoyPool[idx % decoyPool.length],
+      decoyPool[(idx + 1) % decoyPool.length],
+      decoyPool[(idx + 2) % decoyPool.length],
+    ];
+
+    const o = shuffleMCQOptions([cleanSentence, ...decoys], 0);
+
+    extracted.push({
+      q: `Based directly on "${systemName}", which statement accurately explains the principle regarding ${leadTerm}?`,
+      options: o.shuffled,
+      answer: o.newAnswer,
+      level: idx % 3 === 0 ? 'clinical' : idx % 2 === 0 ? 'medium' : 'hard',
+      why: `Verified directly from your active study source: "${sentence}". The other choices contradict documented anatomical relationships or physiological gradients.`,
+      evidence: sentence,
+      pearl: `Curriculum Anchor (${leadTerm}): Connect every key term in your text to its pressure gradient, transporter, or anatomical pathway.`,
+    });
   });
 
   return extracted;
@@ -647,19 +824,18 @@ export function generateMCQSet(material: string, count = 25, level = 'mixed', sy
     [shuffledBank[i], shuffledBank[j]] = [shuffledBank[j], shuffledBank[i]];
   }
 
-  // 6. Interleave dynamic questions throughout the pool rather than pinning them to index 0
-  let pool: GeneratedMCQ[] = [];
-  const maxLen = Math.max(shuffledDynamic.length, shuffledBank.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (i < shuffledDynamic.length) pool.push(shuffledDynamic[i]);
-    if (i < shuffledBank.length) pool.push(shuffledBank[i]);
+  // 6. Prioritize material-grounded dynamic questions (up to 60% of requested count),
+  //    then pad with shuffled masterBank items and shuffle the final set so Question 1 varies
+  const dynamicQuota = Math.min(shuffledDynamic.length, Math.max(3, Math.ceil(targetCount * 0.6)));
+  const selectedCore: GeneratedMCQ[] = shuffledDynamic.slice(0, dynamicQuota);
+  const remainingDynamic = shuffledDynamic.slice(dynamicQuota);
+  const remainder = [...remainingDynamic, ...shuffledBank];
+  for (let i = remainder.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [remainder[i], remainder[j]] = [remainder[j], remainder[i]];
   }
 
-  // 7. Full Fisher-Yates shuffle on the entire pool so questions are completely novel on every call!
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
+  let pool: GeneratedMCQ[] = [...selectedCore, ...remainder];
 
   // Filter bank by requested level if specified and not 'mixed'
   if (level !== 'mixed') {

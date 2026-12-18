@@ -1,7 +1,18 @@
 @import "tailwindcss";
 
+:root {
+  --stoic-black: #000000;
+  --stoic-charcoal: #121212;
+  --stoic-border-dark: #262626;
+  --stoic-slate: #888888;
+  --stoic-border-light: #E5E5E5;
+  --stoic-white: #FFFFFF;
+}
+
 @layer base {
-  body {
+  html, body {
+    background-color: #000000;
+    color: #FFFFFF;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
   code, pre, .font-mono {
@@ -9,7 +20,7 @@
   }
 }
 
-/* Custom scrollbars */
+/* Monochrome scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -18,19 +29,20 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+  background: #404040;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.6);
+  background: #888888;
 }
 
-/* 3D Anatomical Pin & Label Animations */
+/* 3D Anatomical Pin & Label Animations (Monochrome) */
 @keyframes pinPulse {
   0%, 100% { transform: scale(1); opacity: 0.9; }
   50% { transform: scale(1.15); opacity: 1; }
 }
 
 .pin-glow {
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
 }
+

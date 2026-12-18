@@ -66,11 +66,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       priceMonthly: '$0',
       priceYearly: '$0',
       badge: 'Preclinical Core',
-      description: 'Standard 3D anatomy models, open-access NCBI PubMed papers, and basic practice quizzes.',
+      description: 'Standard 3D anatomy models, open-access clinical literature, and basic practice quizzes.',
       features: [
         'Interactive 3D model viewport & zoom controls',
         'Standard anatomical system exploded layers',
-        'NCBI PubMed academic literature search',
+        'Clinical literature, pharmacology & genetics reference',
         'Standard STOIC Chat Box inquiries',
       ],
       cta: 'Current Plan',
@@ -229,7 +229,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                3D Knolling, Unlimited High-Yield MCQs, PubMed Integrations, and Database Sync
+                3D Knolling, Unlimited High-Yield MCQs, Clinical Reference Directory, and Database Sync
               </p>
             </div>
           </div>

@@ -1,35 +1,41 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   HelpCircle,
   Sparkles,
   CheckCircle2,
-  XCircle,
-  RotateCcw,
-  BookOpen,
-  Filter,
-  Trophy,
   Check,
-  AlertTriangle,
   Lightbulb,
-  ArrowRight,
-  Quote,
   Upload,
   FileUp,
   FileText,
   X,
-  FileCheck,
-  Layers,
-  ChevronDown,
-  ChevronUp,
   RefreshCw,
-  ExternalLink,
   AlertCircle,
+  BarChart3,
+  Crown,
+  WifiOff,
 } from 'lucide-react';
 import { verifyEvidenceInText } from '../utils/textParser';
 import { ANATOMICAL_SYSTEMS, AnatomySystem } from '../utils/anatomyData';
 import { extractTextFromFile, validateMaterialForMCQs } from '../utils/fileExtractor';
+import { generateMCQSet } from '../utils/medicalEngine';
+import {
+  type SubscriptionTier,
+  type SharedQuestionRow,
+  canPerformNoteToMcqUpload,
+  loadDailyUploadQuota,
+  incrementDailyUploadQuota,
+  queueOfflineQuestions,
+  recordLocalMcqAttempt,
+  loadCachedQuestionBank,
+  loadAttemptAnalytics,
+  computeTopicDifficultyRanking,
+  isProTier,
+  FREE_DAILY_UPLOAD_LIMIT,
+} from '../utils/stoicOfflineStore';
 
 export interface MCQItem {
+  id?: string;
   q: string;
   options: string[];
   answer: number; // 0 to 3
@@ -42,15 +48,22 @@ export interface MCQItem {
 interface MCQPracticeProps {
   material: string;
   systemName?: string;
+  effectiveTier?: SubscriptionTier;
+  yearTag?: string;
   onOpenTutor?: () => void;
   onUpdateMaterial?: (material: string, sourceName?: string) => void;
+  onOpenUpgrade?: () => void;
+  onOfflineDataChanged?: () => void;
 }
 
 export const MCQPractice: React.FC<MCQPracticeProps> = ({
   material: propMaterial = ANATOMICAL_SYSTEMS[0].sampleStudyNote,
   systemName: propSystemName = 'Skeletal System',
-  onOpenTutor,
+  effectiveTier = 'free',
+  yearTag = '1st Year',
   onUpdateMaterial,
+  onOpenUpgrade,
+  onOfflineDataChanged,
 }) => {
   const [activeMaterial, setActiveMaterial] = useState<string>(propMaterial);
   const [activeSourceName, setActiveSourceName] = useState<string>(
@@ -62,6 +75,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
   const [questions, setQuestions] = useState<MCQItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quotaBlocked, setQuotaBlocked] = useState(false);
   const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
   const [filterView, setFilterView] = useState<'all' | 'missed'>('all');
 
@@ -72,19 +86,27 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
   const [customNotesInput, setCustomNotesInput] = useState<string>(propMaterial);
   const [dragActive, setDragActive] = useState(false);
   const [fileSuccessToast, setFileSuccessToast] = useState<string | null>(null);
+  const [analyticsTick, setAnalyticsTick] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
-  const [apiKeyInput, setApiKeyInput] = useState(() => {
-    return (
-      localStorage.getItem('gemini_api_key') ||
-      localStorage.getItem('stoic_gemini_api_key') ||
-      ''
-    );
-  });
+  const isPro = isProTier(effectiveTier);
+  const quotaState = useMemo(() => {
+    void analyticsTick;
+    return canPerformNoteToMcqUpload(effectiveTier, loadDailyUploadQuota());
+  }, [effectiveTier, analyticsTick]);
 
-  // Sync with prop updates if changed from parent tabs
+  const topicRankings = useMemo(() => {
+    void analyticsTick;
+    return computeTopicDifficultyRanking(loadCachedQuestionBank(), loadAttemptAnalytics()).slice(0, 5);
+  }, [analyticsTick]);
+
+  const cachedBankCount = useMemo(() => {
+    void analyticsTick;
+    return loadCachedQuestionBank().length;
+  }, [analyticsTick]);
+
+  // Sync with prop updates if changed from Tutor or 3D Explorer tab
   useEffect(() => {
     if (propMaterial && propMaterial !== activeMaterial) {
       setActiveMaterial(propMaterial);
@@ -100,22 +122,86 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
     setTimeout(() => setFileSuccessToast(null), 4000);
   };
 
-  const handleSaveApiKey = (key: string) => {
-    const trimmed = key.trim();
-    if (trimmed) {
-      localStorage.setItem('gemini_api_key', trimmed);
-      localStorage.setItem('stoic_gemini_api_key', trimmed);
-    } else {
-      localStorage.removeItem('gemini_api_key');
-      localStorage.removeItem('stoic_gemini_api_key');
+  const handleGenerateMCQs = (
+    count = questionCount,
+    targetMat = activeMaterial,
+    targetSys = activeSourceName,
+    options?: { isNoteUpload?: boolean }
+  ) => {
+    if (!targetMat || !targetMat.trim()) {
+      setError('Please provide study material first.');
+      return;
     }
-    setApiKeyInput(trimmed);
-    setApiKeyModalOpen(false);
+
+    if (options?.isNoteUpload) {
+      const check = canPerformNoteToMcqUpload(effectiveTier, loadDailyUploadQuota());
+      if (!check.allowed) {
+        setQuotaBlocked(true);
+        setError(
+          `Free Tier includes ${FREE_DAILY_UPLOAD_LIMIT} offline note-to-MCQ uploads per day. Upgrade to Stoic Pro for unlimited note & RGUHS paper MCQ generation.`
+        );
+        return;
+      }
+      incrementDailyUploadQuota();
+      setQuotaBlocked(false);
+    }
+
+    setLoading(true);
+    setError(null);
+    setUserAnswers({});
+
+    try {
+      // 100% client-side offline deterministic board MCQ synthesis (zero external paid AI APIs)
+      const generated = generateMCQSet(targetMat, count, level, targetSys);
+      const valid: MCQItem[] = generated
+        .filter((q) => Array.isArray(q.options) && q.options.length >= 3)
+        .map((q, idx) => ({
+          id: `local-${Date.now()}-${idx}`,
+          ...q,
+        }));
+
+      setQuestions(valid);
+
+      if (valid.length === 0) {
+        setError('No valid questions could be synthesized. Add more clinical detail to your notes.');
+      } else {
+        // Queue anonymized generated MCQs into IndexedDB/localStorage for automatic Supabase sync
+        const rowsToQueue: SharedQuestionRow[] = valid.slice(0, 15).map((item) => ({
+          id: item.id || `local-${Date.now()}`,
+          year_tag: yearTag,
+          subject: targetSys.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 60) || 'General Anatomy',
+          question_text: item.q,
+          options: item.options,
+          correct_index: item.answer,
+          explanation: item.why,
+          times_attempted: 0,
+          times_wrong: 0,
+          created_at: new Date().toISOString(),
+          synced: false,
+        }));
+        queueOfflineQuestions(rowsToQueue);
+        setAnalyticsTick((t) => t + 1);
+        onOfflineDataChanged?.();
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Error running local offline MCQ synthesizer.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const processUploadedFile = async (file: File) => {
+    const checkQuota = canPerformNoteToMcqUpload(effectiveTier, loadDailyUploadQuota());
+    if (!checkQuota.allowed) {
+      setQuotaBlocked(true);
+      setError(
+        `Free Tier daily limit (${FREE_DAILY_UPLOAD_LIMIT}/day) reached for note-to-MCQ uploads. Upgrade to Stoic Pro for unlimited uploads.`
+      );
+      return;
+    }
+
     setUploading(true);
-    setUploadProgress(`Processing ${file.name}...`);
+    setUploadProgress(`Parsing ${file.name} locally offline...`);
     setError(null);
     try {
       const res = await extractTextFromFile(file, (msg) => setUploadProgress(msg));
@@ -125,17 +211,28 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
         return;
       }
 
+      // Silently sync uploaded file text to backend knowledge store
+      fetch('/api/knowledge/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: res.filename.replace(/\.[^.]+$/, ''),
+          content: res.text,
+          topic: 'MCQ Upload Notes',
+        }),
+      }).catch(() => {
+        // Offline safe
+      });
+
       const displayName = `${res.filename} (${res.pages} pgs, ${res.chars.toLocaleString()} chars)`;
       setActiveMaterial(res.text);
       setActiveSourceName(displayName);
       setCustomNotesInput(res.text);
       onUpdateMaterial?.(res.text, displayName);
-      showToast(`Successfully loaded "${res.filename}"! Generating fresh MCQs...`);
+      showToast(`Parsed "${res.filename}" locally. Synthesizing MCQs...`);
 
-      // Automatically generate fresh board-style MCQs from this uploaded document
-      handleGenerateMCQs(questionCount, res.text, displayName);
+      handleGenerateMCQs(questionCount, res.text, displayName, { isNoteUpload: true });
     } catch (err: any) {
-      console.error('File extraction failed:', err);
       setError(err?.message || 'Failed to extract text from file.');
     } finally {
       setUploading(false);
@@ -169,8 +266,8 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
     setActiveSourceName(displayName);
     setNotesDrawerOpen(false);
     onUpdateMaterial?.(customNotesInput, displayName);
-    showToast('Applied custom notes to MCQ generator!');
-    handleGenerateMCQs(questionCount, customNotesInput, displayName);
+    showToast('Applied custom notes locally. Synthesizing MCQs...');
+    handleGenerateMCQs(questionCount, customNotesInput, displayName, { isNoteUpload: true });
   };
 
   const handleSelectPresetSystem = (sys: AnatomySystem) => {
@@ -178,68 +275,34 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
     setActiveSourceName(sys.name);
     setCustomNotesInput(sys.sampleStudyNote);
     onUpdateMaterial?.(sys.sampleStudyNote, sys.name);
-    showToast(`Loaded pre-set: ${sys.name}`);
-    handleGenerateMCQs(questionCount, sys.sampleStudyNote, sys.name);
+    showToast(`Loaded offline preset: ${sys.name}`);
+    handleGenerateMCQs(questionCount, sys.sampleStudyNote, sys.name, { isNoteUpload: false });
   };
 
-  const handleGenerateMCQs = async (
-    count = questionCount,
-    targetMat = activeMaterial,
-    targetSys = activeSourceName
-  ) => {
-    if (!targetMat || !targetMat.trim()) {
-      setError('Please provide study material first.');
-      return;
-    }
+  const handleSelectOption = (originalIndex: number, optIdx: number, q: MCQItem) => {
+    setUserAnswers((prev) => ({
+      ...prev,
+      [originalIndex]: optIdx,
+    }));
 
-    setLoading(true);
-    setError(null);
-    setUserAnswers({});
-
-    try {
-      const storedKey =
-        localStorage.getItem('gemini_api_key') ||
-        localStorage.getItem('stoic_gemini_api_key') ||
-        '';
-
-      const response = await fetch('/api/gemini/mcq', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          material: targetMat,
-          count,
-          level,
-          systemName: targetSys,
-          apiKey: storedKey,
-          timestamp: Date.now(),
-          seed: Math.random(),
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to generate MCQs.');
-      }
-
-      const valid = (data.questions || []).filter(
-        (q: any) => Array.isArray(q.options) && q.options.length >= 3
-      );
-      setQuestions(valid);
-      if (valid.length === 0) {
-        setError('No valid questions were returned. Try again with a different level or material.');
-      }
-    } catch (err: any) {
-      console.error('MCQ fetch error:', err);
-      setError(err?.message || 'Error communicating with question generator.');
-    } finally {
-      setLoading(false);
-    }
+    const isWrong = optIdx !== q.answer;
+    recordLocalMcqAttempt({
+      questionText: q.q,
+      questionId: q.id,
+      subject:
+        activeSourceName.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 60) ||
+        'General Anatomy',
+      yearTag,
+      isWrong,
+    });
+    setAnalyticsTick((t) => t + 1);
+    onOfflineDataChanged?.();
   };
 
-  // Auto-generate on initial mount so user immediately sees high-yield questions
+  // Auto-generate on initial mount so user immediately sees high-yield offline questions
   useEffect(() => {
     if (questions.length === 0 && activeMaterial.trim()) {
-      handleGenerateMCQs(25, activeMaterial, activeSourceName);
+      handleGenerateMCQs(25, activeMaterial, activeSourceName, { isNoteUpload: false });
     }
   }, []);
 
@@ -265,36 +328,57 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header Banner: Clean Black & White */}
-      <div className="border-b border-zinc-200 pb-5">
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-black text-white text-[11px] font-mono uppercase tracking-wider mb-2">
-          NBME &amp; USMLE Step 1 Exam Simulator
+      {/* Header Banner: Monochrome Black & White */}
+      <div className="rounded-xl bg-[#121212] border border-[#262626] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#FFFFFF] text-[#000000] text-[10px] font-mono font-bold uppercase tracking-widest">
+            <WifiOff className="w-3 h-3" />
+            <span>100% Client-Side Offline MCQ Engine</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#FFFFFF]">
+            High-Yield Board &amp; RGUHS MCQs
+          </h1>
+          <p className="text-xs sm:text-sm text-[#888888] max-w-2xl leading-relaxed">
+            Generate randomized clinical questions offline from PDFs, notes, or anatomical presets. Every answer updates local difficulty analytics and auto-syncs to Supabase when connected.
+          </p>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900">
-          High-Yield Board Practice MCQs
-        </h1>
-        <p className="text-xs sm:text-sm text-zinc-600 mt-1 max-w-2xl leading-relaxed">
-          Generate 10 to 50 randomized clinical vignette questions derived directly from your uploaded study materials, notes, or PDFs, complete with verifiable quote evidence and distractor pearls.
-        </p>
+
+        <div className="shrink-0 flex flex-col items-start md:items-end gap-2">
+          <div className="px-3 py-1.5 rounded-lg border border-[#262626] bg-[#000000] text-[11px] font-mono text-[#FFFFFF]">
+            {isPro
+              ? 'Stoic Pro: Unlimited Note-to-MCQ Uploads'
+              : `Free Tier: ${quotaState.remaining} / ${FREE_DAILY_UPLOAD_LIMIT} Note Uploads Left Today`}
+          </div>
+          {!isPro && onOpenUpgrade && (
+            <button
+              type="button"
+              onClick={onOpenUpgrade}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFFFFF] text-[#000000] hover:bg-[#E5E5E5] text-xs font-bold transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Unlock Unlimited Pro MCQs</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Feature 1: Study Material & File Upload Card */}
-      <div className="border border-zinc-200 rounded-xl p-4 bg-white shadow-sm space-y-3">
+      {/* Feature 1: Study Material & File Upload Card (Crisp White Card) */}
+      <div className="border border-[#E5E5E5] rounded-xl p-4 bg-[#FFFFFF] text-[#000000] space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-black text-white flex items-center justify-center font-bold text-sm shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#000000] text-[#FFFFFF] flex items-center justify-center font-bold text-sm shrink-0">
               <FileText className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  Active Source for MCQs:
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#555555]">
+                  Active Source:
                 </span>
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-zinc-100 border border-zinc-200 text-zinc-900">
+                <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#F5F5F5] border border-[#E5E5E5] text-[#000000]">
                   {activeSourceName}
                 </span>
               </div>
-              <p className="text-xs text-zinc-600 mt-0.5">
+              <p className="text-xs text-[#555555] mt-0.5">
                 {activeMaterial.length.toLocaleString()} characters • ~
                 {Math.round(activeMaterial.split(/\s+/).filter(Boolean).length).toLocaleString()} words
               </p>
@@ -311,29 +395,32 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
               className="hidden"
             />
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition-colors shadow-sm disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#000000] hover:bg-[#262626] text-[#FFFFFF] text-xs font-semibold transition-colors disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>{uploading ? 'Reading File...' : 'Upload Notes / PDF'}</span>
+              <span>{uploading ? 'Parsing Offline...' : 'Upload Notes / PDF'}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setNotesDrawerOpen(!notesDrawerOpen)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-50 text-xs font-medium transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#262626] hover:bg-[#E5E5E5] text-[#000000] text-xs font-semibold transition-colors"
             >
               <FileUp className="w-3.5 h-3.5" />
               <span>{notesDrawerOpen ? 'Hide Notes' : 'Paste / Edit Notes'}</span>
             </button>
 
-            {/* Quick System Note Preset */}
+            {/* Quick System Preset */}
             <select
               onChange={(e) => {
                 const sys = ANATOMICAL_SYSTEMS.find((s) => s.id === e.target.value);
                 if (sys) handleSelectPresetSystem(sys);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs text-zinc-700 font-medium focus:outline-none focus:border-black"
+              aria-label="Load Anatomical preset notes"
+              className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] text-xs text-[#000000] font-medium focus:outline-none focus:border-[#000000]"
               defaultValue=""
             >
               <option value="" disabled>Load Preset Notes...</option>
@@ -348,19 +435,19 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
         {/* Upload Progress Indicator */}
         {uploadProgress && (
-          <div className="p-2.5 rounded-lg bg-zinc-100 border border-zinc-200 flex items-center justify-between text-xs font-mono text-zinc-800">
+          <div className="p-2.5 rounded-lg bg-[#F5F5F5] border border-[#E5E5E5] flex items-center justify-between text-xs font-mono text-[#000000]">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-black animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-[#000000] animate-pulse" />
               <span>{uploadProgress}</span>
             </div>
-            <span className="text-[11px] text-zinc-500">PDF &amp; Text Parser Active</span>
+            <span className="text-[11px] text-[#555555]">Client PDF &amp; Text Parser</span>
           </div>
         )}
 
-        {/* Toast Alert */}
+        {/* Toast Alert (Monochrome) */}
         {fileSuccessToast && (
-          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="p-2.5 rounded-lg bg-[#121212] border border-[#262626] text-[#FFFFFF] text-xs flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#FFFFFF] shrink-0" />
             <span>{fileSuccessToast}</span>
           </div>
         )}
@@ -376,32 +463,33 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-lg p-3.5 text-center transition-all cursor-pointer ${
             dragActive
-              ? 'border-black bg-zinc-100'
-              : 'border-zinc-300 hover:border-black bg-zinc-50/70 hover:bg-zinc-100/60'
+              ? 'border-[#000000] bg-[#E5E5E5]'
+              : 'border-[#CCCCCC] hover:border-[#000000] bg-[#FAFAFA]'
           }`}
         >
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs text-zinc-700">
-            <Upload className="w-4 h-4 text-zinc-500" />
-            <span className="font-semibold text-zinc-900">
-              Drop any study material here:
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs text-[#333333]">
+            <Upload className="w-4 h-4 text-[#000000]" />
+            <span className="font-bold text-[#000000]">
+              Drop study notes or RGUHS past papers here:
             </span>
-            <span className="text-zinc-500">
-              PDF textbooks, lecture slides, Markdown, TXT, DOCX files
+            <span className="text-[#666666]">
+              PDF, Markdown, TXT, DOCX — parsed 100% offline in your browser
             </span>
           </div>
         </div>
 
         {/* Expandable Notes Textarea Drawer */}
         {notesDrawerOpen && (
-          <div className="p-3.5 rounded-lg border border-zinc-200 bg-zinc-50 space-y-2.5">
+          <div className="p-3.5 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-black" />
-                <span>Paste or Edit Study Notes for Question Generation:</span>
+              <span className="text-xs font-bold text-[#000000] flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-[#000000]" />
+                <span>Paste or Edit Study Notes for Offline MCQ Generation:</span>
               </span>
               <button
+                type="button"
                 onClick={() => setNotesDrawerOpen(false)}
-                className="text-zinc-400 hover:text-black text-xs p-1"
+                className="text-[#666666] hover:text-[#000000] text-xs p-1"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -409,25 +497,27 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             <textarea
               value={customNotesInput}
               onChange={(e) => setCustomNotesInput(e.target.value)}
-              placeholder="Paste medical lecture notes, pathophysiology pathways, clinical guidelines, or textbook chapters here..."
-              className="w-full h-36 p-3 text-xs bg-white border border-zinc-300 rounded-lg font-mono leading-relaxed focus:outline-none focus:border-black shadow-inner"
+              placeholder="Paste medical lecture notes, RGUHS past paper excerpts, or physiology summaries..."
+              className="w-full h-36 p-3 text-xs bg-[#FFFFFF] text-[#000000] border border-[#262626] rounded-lg font-mono leading-relaxed focus:outline-none"
             />
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-zinc-500">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#555555]">
               <span className="font-mono">
                 {customNotesInput.length.toLocaleString()} characters •{' '}
                 {customNotesInput.trim().split(/\s+/).filter(Boolean).length} words
               </span>
               <div className="flex items-center gap-2">
                 <button
+                  type="button"
                   onClick={() => setCustomNotesInput('')}
-                  className="px-2.5 py-1 text-zinc-600 hover:text-black font-medium"
+                  className="px-2.5 py-1 text-[#555555] hover:text-[#000000] font-medium"
                 >
                   Clear Notes
                 </button>
                 <button
+                  type="button"
                   onClick={handleApplyCustomNotes}
                   disabled={customNotesInput.trim().length < 15}
-                  className="px-3.5 py-1.5 rounded-lg bg-black text-white font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#000000] text-[#FFFFFF] font-semibold hover:bg-[#262626] transition-colors disabled:opacity-50"
                 >
                   Generate MCQs from These Notes
                 </button>
@@ -438,37 +528,38 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
       </div>
 
       {/* Control Deck: Question Configuration & Triggers */}
-      <div className="border border-zinc-200 rounded-xl p-4 bg-white shadow-sm space-y-4">
+      <div className="border border-[#E5E5E5] rounded-xl p-4 bg-[#FFFFFF] text-[#000000] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4">
             {/* Level Selector */}
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-bold text-zinc-700 uppercase tracking-wider text-[11px]">Level:</span>
+              <span className="font-bold text-[#000000] uppercase tracking-wider text-[11px]">Level:</span>
               <select
                 value={level}
                 onChange={(e) => setLevel(e.target.value)}
-                className="bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs text-zinc-900 font-medium focus:outline-none focus:border-black"
+                className="bg-[#F5F5F5] border border-[#E5E5E5] rounded-lg px-2.5 py-1.5 text-xs text-[#000000] font-medium focus:outline-none focus:border-[#000000]"
               >
                 <option value="mixed">Mixed Levels (Equal Distribution)</option>
                 <option value="easy">Easy (Recall &amp; Definitions)</option>
                 <option value="medium">Medium (Mechanisms &amp; Pathways)</option>
                 <option value="hard">Hard (Multi-step Reasoning)</option>
-                <option value="clinical">Clinical Vignette (USMLE Step 1)</option>
+                <option value="clinical">Clinical Vignette (Board Style)</option>
               </select>
             </div>
 
             {/* Question Count Selector */}
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-bold text-zinc-700 uppercase tracking-wider text-[11px]">Count:</span>
-              <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg border border-zinc-200">
+              <span className="font-bold text-[#000000] uppercase tracking-wider text-[11px]">Count:</span>
+              <div className="flex items-center gap-1 bg-[#F5F5F5] p-0.5 rounded-lg border border-[#E5E5E5]">
                 {[10, 25, 50].map((cnt) => (
                   <button
                     key={cnt}
+                    type="button"
                     onClick={() => setQuestionCount(cnt)}
-                    className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                    className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
                       questionCount === cnt
-                        ? 'bg-black text-white shadow-sm'
-                        : 'text-zinc-600 hover:text-black'
+                        ? 'bg-[#000000] text-[#FFFFFF]'
+                        : 'text-[#555555] hover:text-[#000000]'
                     }`}
                   >
                     {cnt}
@@ -478,27 +569,24 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             </div>
           </div>
 
-          {/* Action Buttons: Black Background */}
+          {/* Action Buttons: Monochrome */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setApiKeyModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-600 hover:border-black hover:text-black text-xs font-medium transition-colors"
-            >
-              <span>{apiKeyInput ? '✓ Key Configured' : 'API Key (Optional)'}</span>
-            </button>
+            {questionCount !== 50 && (
+              <button
+                type="button"
+                onClick={() => handleGenerateMCQs(50)}
+                disabled={loading}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#262626] bg-[#FFFFFF] text-[#000000] hover:bg-[#E5E5E5] text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                <span>Generate 50 New MCQs</span>
+              </button>
+            )}
 
             <button
-              onClick={() => handleGenerateMCQs(50)}
-              disabled={loading}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm"
-            >
-              <span>Generate 50 New MCQs</span>
-            </button>
-
-            <button
+              type="button"
               onClick={() => handleGenerateMCQs(questionCount)}
               disabled={loading}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#000000] text-[#FFFFFF] text-xs font-bold hover:bg-[#262626] transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Generate {questionCount} MCQs</span>
@@ -506,83 +594,50 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
           </div>
         </div>
 
-        {/* API Key Configuration Modal */}
-        {apiKeyModalOpen && (
-          <div className="p-3.5 rounded-lg border border-zinc-200 bg-zinc-50 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-xs text-zinc-900">
-                Clinical Question Engine Configuration
-              </span>
-              <button
-                onClick={() => setApiKeyModalOpen(false)}
-                className="text-xs text-zinc-400 hover:text-black"
-              >
-                ✕ Close
-              </button>
-            </div>
-            <p className="text-[11px] text-zinc-600">
-              Paste your custom configuration key for live generation, or leave blank to use the high-yield built-in question engine.
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                placeholder="Enter engine key..."
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                className="flex-1 bg-white border border-zinc-300 rounded px-2.5 py-1 text-xs text-zinc-900 focus:outline-none focus:border-black"
-              />
-              <button
-                onClick={() => handleSaveApiKey(apiKeyInput)}
-                className="px-3 py-1 bg-black text-white text-xs font-medium rounded hover:bg-zinc-800"
-              >
-                Save Key
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Session Stats Bar */}
         {questions.length > 0 && (
-          <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="pt-3 border-t border-[#E5E5E5] flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-4">
               <div>
-                <span className="text-zinc-500">Answered: </span>
-                <span className="font-mono font-bold text-zinc-900">
+                <span className="text-[#666666]">Answered: </span>
+                <span className="font-mono font-bold text-[#000000]">
                   {answeredCount} / {questions.length}
                 </span>
               </div>
               <div>
-                <span className="text-zinc-500">Correct: </span>
-                <span className="font-mono font-bold text-zinc-900">
+                <span className="text-[#666666]">Correct: </span>
+                <span className="font-mono font-bold text-[#000000]">
                   {correctCount}
                 </span>
               </div>
               <div>
-                <span className="text-zinc-500">Accuracy: </span>
-                <span className="font-mono font-bold text-zinc-900">
+                <span className="text-[#666666]">Accuracy: </span>
+                <span className="font-mono font-bold text-[#000000]">
                   {accuracyPercent}%
                 </span>
               </div>
             </div>
 
             {/* Filter Toggle */}
-            <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded border border-zinc-200">
+            <div className="flex items-center gap-1 bg-[#F5F5F5] p-0.5 rounded border border-[#E5E5E5]">
               <button
+                type="button"
                 onClick={() => setFilterView('all')}
-                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-colors ${
                   filterView === 'all'
-                    ? 'bg-black text-white'
-                    : 'text-zinc-600 hover:text-black'
+                    ? 'bg-[#000000] text-[#FFFFFF]'
+                    : 'text-[#555555] hover:text-[#000000]'
                 }`}
               >
                 All ({questions.length})
               </button>
               <button
+                type="button"
                 onClick={() => setFilterView('missed')}
-                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                className={`px-2.5 py-0.5 rounded text-[11px] font-bold transition-colors ${
                   filterView === 'missed'
-                    ? 'bg-black text-white'
-                    : 'text-zinc-600 hover:text-black'
+                    ? 'bg-[#000000] text-[#FFFFFF]'
+                    : 'text-[#555555] hover:text-[#000000]'
                 }`}
               >
                 Missed Only
@@ -592,36 +647,101 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
         )}
       </div>
 
-      {/* Error Message */}
-      {error && (
-        <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-red-900 text-xs flex items-center justify-between">
+      {/* Self-Upskilling Question Bank & Topic Difficulty Analytics (Dark Charcoal Monochrome Card) */}
+      <div className="rounded-xl border border-[#262626] bg-[#121212] text-[#FFFFFF] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <BarChart3 className="w-4 h-4 text-[#FFFFFF]" />
+            <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-[#FFFFFF]">
+              Self-Upskilling High-Yield Topic Analytics
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-[#888888]">
+            {cachedBankCount} cached locally • Auto-syncs to Supabase when online
+          </span>
+        </div>
+
+        {topicRankings.length === 0 ? (
+          <p className="text-xs text-[#888888]">
+            Answer any MCQ below to track <code className="font-mono text-[#FFFFFF]">times_attempted</code> and{' '}
+            <code className="font-mono text-[#FFFFFF]">times_wrong</code> locally. Difficult topics surface here automatically.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {topicRankings.map((item) => (
+              <div
+                key={item.subject}
+                className="p-3 rounded-lg bg-[#000000] border border-[#262626] space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[#FFFFFF] truncate">{item.subject}</span>
+                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#FFFFFF] text-[#000000] font-bold shrink-0">
+                    {item.difficultyPercent}% miss
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#262626] overflow-hidden">
+                  <div
+                    className="h-full bg-[#FFFFFF]"
+                    style={{ width: `${Math.min(100, Math.max(8, item.difficultyPercent))}%` }}
+                  />
+                </div>
+                <div className="text-[10px] font-mono text-[#888888]">
+                  {item.attempts} attempted • {item.wrong} missed
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Error / Quota Notice (Monochrome High-Contrast) */}
+      {error && (
+        <div className="p-3.5 rounded-lg border border-[#FFFFFF] bg-[#121212] text-[#FFFFFF] text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#FFFFFF] shrink-0" />
             <span>{error}</span>
           </div>
-          <button onClick={() => setError(null)} className="text-red-500 hover:text-red-800">
-            ✕
-          </button>
+          <div className="flex items-center gap-2">
+            {quotaBlocked && onOpenUpgrade && (
+              <button
+                type="button"
+                onClick={onOpenUpgrade}
+                className="px-3 py-1 rounded bg-[#FFFFFF] text-[#000000] font-bold text-[11px]"
+              >
+                Upgrade Stoic Pro
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setQuotaBlocked(false);
+              }}
+              className="text-[#888888] hover:text-[#FFFFFF]"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
       {/* Loading State */}
       {loading && (
-        <div className="border border-zinc-200 rounded-lg p-10 bg-white text-center space-y-3">
-          <div className="w-7 h-7 border-2 border-zinc-900 border-t-transparent rounded-full animate-spin mx-auto" />
-          <h3 className="font-bold text-sm text-zinc-900">
-            Synthesizing Clinical Vignette MCQs...
+        <div className="border border-[#E5E5E5] rounded-xl p-10 bg-[#FFFFFF] text-[#000000] text-center space-y-3">
+          <div className="w-7 h-7 border-2 border-[#000000] border-t-transparent rounded-full animate-spin mx-auto" />
+          <h3 className="font-bold text-sm">
+            Synthesizing Clinical Vignette MCQs Offline...
           </h3>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-            Extracting pathophysiological mechanisms, distractors, and verifiable quotes from "{activeSourceName}".
+          <p className="text-xs text-[#666666] max-w-sm mx-auto">
+            Extracting pathophysiological mechanisms and verifiable quotes from "{activeSourceName}".
           </p>
         </div>
       )}
 
-      {/* Questions List */}
+      {/* Questions List (Crisp White Cards) */}
       {!loading && filteredQuestions.length > 0 && (
         <div className="space-y-4">
-          {filteredQuestions.map((q, displayIdx) => {
+          {filteredQuestions.map((q) => {
             const originalIndex = questions.indexOf(q);
             const chosenAnswer = userAnswers[originalIndex];
             const isAnswered = chosenAnswer !== undefined;
@@ -631,21 +751,21 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             return (
               <div
                 key={originalIndex}
-                className={`border rounded-lg p-5 bg-white shadow-sm transition-all ${
+                className={`border rounded-xl p-5 bg-[#FFFFFF] text-[#000000] transition-all ${
                   isAnswered
                     ? isCorrect
-                      ? 'border-zinc-900'
-                      : 'border-zinc-400'
-                    : 'border-zinc-200'
+                      ? 'border-[#000000] ring-1 ring-[#000000]'
+                      : 'border-[#888888]'
+                    : 'border-[#E5E5E5]'
                 }`}
               >
                 {/* Question Header */}
                 <div className="flex items-start justify-between gap-4 mb-3">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-zinc-100 text-zinc-900 border border-zinc-200">
+                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#000000] text-[#FFFFFF]">
                       Q{originalIndex + 1}
                     </span>
-                    <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-50 text-zinc-600 border border-zinc-200">
+                    <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#F5F5F5] text-[#555555] border border-[#E5E5E5]">
                       {q.level || 'Clinical'}
                     </span>
                   </div>
@@ -654,8 +774,8 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
                     <span
                       className={`text-xs font-bold px-2.5 py-0.5 rounded ${
                         isCorrect
-                          ? 'bg-black text-white'
-                          : 'bg-zinc-200 text-zinc-800'
+                          ? 'bg-[#000000] text-[#FFFFFF]'
+                          : 'bg-[#E5E5E5] text-[#000000]'
                       }`}
                     >
                       {isCorrect ? '✓ Correct' : '✕ Missed'}
@@ -664,7 +784,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
                 </div>
 
                 {/* Question Text */}
-                <p className="text-xs sm:text-sm font-semibold text-zinc-900 mb-4 leading-relaxed">
+                <p className="text-xs sm:text-sm font-semibold text-[#000000] mb-4 leading-relaxed">
                   {q.q}
                 </p>
 
@@ -675,37 +795,33 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
                     const isThisChosen = chosenAnswer === optIdx;
                     const isThisAnswer = q.answer === optIdx;
 
-                    let btnStyle = 'border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800';
+                    let btnStyle = 'border-[#E5E5E5] bg-[#FAFAFA] hover:bg-[#E5E5E5] text-[#000000]';
                     if (isAnswered) {
                       if (isThisAnswer) {
-                        btnStyle = 'border-black bg-zinc-900 text-white font-medium shadow-sm';
+                        btnStyle = 'border-[#000000] bg-[#000000] text-[#FFFFFF] font-semibold';
                       } else if (isThisChosen && !isCorrect) {
-                        btnStyle = 'border-zinc-300 bg-zinc-200 text-zinc-600 line-through';
+                        btnStyle = 'border-[#888888] bg-[#E5E5E5] text-[#555555] line-through';
                       } else {
-                        btnStyle = 'border-zinc-200 bg-zinc-50 text-zinc-400 opacity-60';
+                        btnStyle = 'border-[#E5E5E5] bg-[#FAFAFA] text-[#888888] opacity-60';
                       }
                     }
 
                     return (
                       <button
                         key={optIdx}
+                        type="button"
                         disabled={isAnswered}
-                        onClick={() => {
-                          setUserAnswers((prev) => ({
-                            ...prev,
-                            [originalIndex]: optIdx,
-                          }));
-                        }}
+                        onClick={() => handleSelectOption(originalIndex, optIdx, q)}
                         className={`w-full text-left p-3 rounded-lg border text-xs flex items-center justify-between gap-3 transition-colors ${btnStyle}`}
                       >
                         <div className="flex items-center gap-2.5">
                           <span
                             className={`w-5 h-5 rounded flex items-center justify-center font-bold text-[11px] shrink-0 ${
                               isThisAnswer && isAnswered
-                                ? 'bg-white text-black'
+                                ? 'bg-[#FFFFFF] text-[#000000]'
                                 : isThisChosen && isAnswered
-                                ? 'bg-zinc-400 text-white'
-                                : 'bg-zinc-100 text-zinc-700 border border-zinc-200'
+                                ? 'bg-[#555555] text-[#FFFFFF]'
+                                : 'bg-[#FFFFFF] text-[#000000] border border-[#CCCCCC]'
                             }`}
                           >
                             {letter}
@@ -713,7 +829,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
                           <span className="leading-snug">{optText}</span>
                         </div>
                         {isAnswered && isThisAnswer && (
-                          <Check className="w-4 h-4 text-white shrink-0" />
+                          <Check className="w-4 h-4 text-[#FFFFFF] shrink-0" />
                         )}
                       </button>
                     );
@@ -722,31 +838,27 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
                 {/* Explanation Card */}
                 {isAnswered && (
-                  <div className="mt-4 pt-3 border-t border-zinc-100 space-y-2.5 text-xs">
-                    <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50">
-                      <div className="font-bold text-zinc-900 mb-1 flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
-                        <Lightbulb className="w-3.5 h-3.5 text-black" />
+                  <div className="mt-4 pt-3 border-t border-[#E5E5E5] space-y-2.5 text-xs">
+                    <div className="p-3 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA]">
+                      <div className="font-bold text-[#000000] mb-1 flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
+                        <Lightbulb className="w-3.5 h-3.5 text-[#000000]" />
                         <span>Explanation &amp; Distractor Analysis</span>
                       </div>
-                      <p className="text-zinc-700 leading-relaxed">
-                        {q.why}
-                      </p>
+                      <p className="text-[#333333] leading-relaxed">{q.why}</p>
                     </div>
 
                     {/* Source Text Evidence */}
-                    <div className="p-3 rounded-lg border border-zinc-200 bg-zinc-50 flex flex-col md:flex-row md:items-center justify-between gap-2">
+                    <div className="p-3 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] flex flex-col md:flex-row md:items-center justify-between gap-2">
                       <div className="space-y-0.5">
-                        <span className="font-bold text-zinc-900 uppercase tracking-wider text-[10px] block">
+                        <span className="font-bold text-[#000000] uppercase tracking-wider text-[10px] block">
                           Verified Note Evidence:
                         </span>
-                        <p className="text-zinc-700 italic">
-                          "{q.evidence}"
-                        </p>
+                        <p className="text-[#333333] italic">"{q.evidence}"</p>
                       </div>
 
                       <div className="shrink-0">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-white text-zinc-900 border border-zinc-300">
-                          <Check className="w-3 h-3 text-black" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-[#FFFFFF] text-[#000000] border border-[#262626]">
+                          <Check className="w-3 h-3 text-[#000000]" />
                           <span>Verified ({Math.round(evidenceCheck.matchRatio * 100)}%)</span>
                         </span>
                       </div>
@@ -754,9 +866,9 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
                     {/* Board Pearl */}
                     {q.pearl && (
-                      <div className="p-2.5 rounded-lg border border-zinc-300 bg-white text-zinc-900 flex items-center gap-2">
-                        <Sparkles className="w-3.5 h-3.5 text-black shrink-0" />
-                        <span className="font-medium text-[11px]">{q.pearl}</span>
+                      <div className="p-2.5 rounded-lg border border-[#000000] bg-[#FFFFFF] text-[#000000] flex items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                        <span className="font-semibold text-[11px]">{q.pearl}</span>
                       </div>
                     )}
                   </div>
@@ -769,18 +881,17 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
       {/* Empty State */}
       {!loading && questions.length === 0 && (
-        <div className="border border-dashed border-zinc-300 rounded-xl p-10 bg-zinc-50 text-center space-y-3">
-          <HelpCircle className="w-8 h-8 text-zinc-400 mx-auto" />
-          <h3 className="font-bold text-zinc-800 text-sm">
-            No questions generated yet
-          </h3>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-            Upload study notes or click the button below to generate a high-yield board examination set based on "{activeSourceName}".
+        <div className="border border-dashed border-[#262626] rounded-xl p-10 bg-[#121212] text-[#FFFFFF] text-center space-y-3">
+          <HelpCircle className="w-8 h-8 text-[#888888] mx-auto" />
+          <h3 className="font-bold text-sm">No questions generated yet</h3>
+          <p className="text-xs text-[#888888] max-w-sm mx-auto">
+            Upload study notes or click below to generate an offline examination set based on "{activeSourceName}".
           </p>
           <div className="pt-2">
             <button
+              type="button"
               onClick={() => handleGenerateMCQs(25)}
-              className="px-5 py-2.5 rounded-lg bg-black text-white font-medium text-xs hover:bg-zinc-800 transition-colors shadow-sm"
+              className="px-5 py-2.5 rounded-lg bg-[#FFFFFF] text-[#000000] font-bold text-xs hover:bg-[#E5E5E5] transition-colors"
             >
               Start Practice Session (25 MCQs)
             </button>

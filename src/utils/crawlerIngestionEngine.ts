@@ -129,16 +129,23 @@ export async function crawlStudyUrl(targetUrl: string): Promise<CrawledMedicalDo
   let title = `Ingested Document: ${targetUrl}`;
   let rawHtml = '';
 
-  try {
-    const res = await fetch(targetUrl, {
-      headers: { 'User-Agent': 'STOIC-Firecrawl-Bot/1.0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) {
-      rawHtml = await res.text();
+  const isBrowser = typeof window !== 'undefined';
+  const isSameOriginUrl =
+    isBrowser &&
+    (targetUrl.startsWith('/') || targetUrl.startsWith(window.location.origin));
+
+  // Avoid cross-origin browser fetch calls that always trigger CORS console errors
+  if (!isBrowser || isSameOriginUrl) {
+    try {
+      const res = await fetch(targetUrl, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        rawHtml = await res.text();
+      }
+    } catch {
+      // Graceful offline fallback
     }
-  } catch {
-    // Graceful fallback for cross-origin or offline environments
   }
 
   let markdownContent = '';

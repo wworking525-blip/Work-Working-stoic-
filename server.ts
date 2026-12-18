@@ -3,7 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PDFParse } from 'pdf-parse';
 import {
   generateFirstPrinciples,
@@ -40,9 +40,58 @@ import {
   normalizeConditionsAndGenetics,
   normalizeEpidemiologySnapshot,
 } from './src/utils/clinicalFreeApis.ts';
+import {
+  TRIANGULATION_SYSTEM_INSTRUCTION,
+  sanitizeStoreDisplayName,
+  sanitizeDocumentDisplayName,
+  inferTextbookMimeType,
+  validateTextbookUploadPayload,
+  extractGroundingAttributions,
+  type IndexedTextbookDoc,
+} from './src/utils/textbookStore.ts';
+import {
+  CorpusDocument,
+  HARVARD_STANFORD_CORPUS,
+  searchTrainedCorpus,
+  extractHighYieldFacts,
+} from './src/utils/universityCorpus.ts';
+import {
+  cleanZAnatomyName,
+  lookupZAnatomyMetadata,
+  ZAnatomyLexiconEntry,
+  ZAnatomySystemKey,
+} from './src/utils/zAnatomyCatalog.ts';
+import {
+  extractWikipediaSlug,
+  normalizeOlsOntologyResponse,
+} from './src/utils/anatomyGitHubRepo.ts';
 import { createSupabaseContext, fromSupabaseUrl } from '@supabase/server';
 import { resolveEnv as resolveSupabaseServerEnv, verifyAuth } from '@supabase/server/core';
 import { spawn } from 'child_process';
+import os from 'os';
+import { readFile, writeFile, unlink, mkdir, readdir, stat } from 'fs/promises';
+import crypto from 'crypto';
+import {
+  INTERACTIONS_FREE_MODEL,
+  MAX_SANDBOX_FILE_BYTES,
+  MAX_PYTHON_OUTPUT_CHARS,
+  PYTHON_EXECUTION_TIMEOUT_MS,
+  FETCH_TIMEOUT_MS,
+  AgentPersonaId,
+  AgentSandboxStep,
+  SandboxFileEntry,
+  InteractionUsageMetrics,
+  sanitizeEnvironmentId,
+  resolveSandboxFilePath,
+  validatePublicFetchUrl,
+  stripHtmlToText,
+  buildMinimalPdfBuffer,
+  buildAgentSandboxTools,
+  buildPersonaSystemInstruction,
+  extractThoughtText,
+  collectInteractionOutputText,
+  formatInteractionErrorMessage,
+} from './src/utils/interactionsSandbox.ts';
 
 dotenv.config();
 
@@ -78,9 +127,9 @@ if (!process.env.GEMINI_API_KEY) {
   console.warn('WARNING: GEMINI_API_KEY is not set. Deterministic local clinical fallback active.');
 }
 
-// Model fallback cascade: gemini-3.8-flash -> gemini-2.0-flash -> gemini-3.1-flash-lite / 2.0-flash-lite
-const PRIMARY_MODELS = ['gemini-3.8-flash', 'gemini-2.0-flash'];
-const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-2.0-flash-lite'];
+// Active model cascade (no deprecated 1.5/2.0 models)
+const PRIMARY_MODELS = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+const FALLBACK_MODELS = ['gemini-3.1-flash-lite'];
 
 async function generateWithModelFallback(
   activeAi: GoogleGenAI,
@@ -177,14 +226,77 @@ function callAdaptiveEngine(command: string, args: string[] = [], stdinPayload?:
   });
 }
 
-// Bounded Edge Caches & Fallback Stores for Supabase / Cloudflare APIs
+// Bounded Edge Caches & Backend University + GitHub Anatomy Knowledge Stores
 const literatureEdgeCache = new EdgeCacheStore<any>(150);
 const clinicalApiEdgeCache = new EdgeCacheStore<any>(150);
+const anatomyEnrichEdgeCache = new EdgeCacheStore<any>(400);
 const kvEdgeCache = new EdgeCacheStore<string>(250);
 const fallbackSupabaseNotes: any[] = [];
 const fallbackSupabaseProgress: any[] = [];
 
 const jwksEdgeCache = new EdgeCacheStore<any>(16);
+
+// Backend-only University Curriculum Corpus + Uploaded Notes Store + JSONL Training Records
+const backendCorpusStore: CorpusDocument[] = [...HARVARD_STANFORD_CORPUS];
+let cachedJsonlTrainingFacts: Array<{ topic: string; response: string }> | null = null;
+let cachedZAnatomyData: {
+  defs: Record<string, string>;
+  lex: Record<string, ZAnatomyLexiconEntry>;
+  sys: Record<string, string[]>;
+} | null = null;
+
+async function getBackendJsonlFacts(): Promise<Array<{ topic: string; response: string }>> {
+  if (cachedJsonlTrainingFacts) return cachedJsonlTrainingFacts;
+  try {
+    const raw = await readFile(path.join(__dirname, 'stoic_clinical_training_data.jsonl'), 'utf-8');
+    const items: Array<{ topic: string; response: string }> = [];
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        const userMsg = parsed?.messages?.find((m: any) => m.role === 'user')?.content || '';
+        const assistantMsg = parsed?.messages?.find((m: any) => m.role === 'assistant')?.content || '';
+        if (userMsg && assistantMsg) {
+          items.push({ topic: String(userMsg), response: String(assistantMsg) });
+        }
+      } catch {
+        // skip malformed JSONL line
+      }
+    }
+    cachedJsonlTrainingFacts = items;
+  } catch {
+    cachedJsonlTrainingFacts = [];
+  }
+  return cachedJsonlTrainingFacts;
+}
+
+async function getBackendZAnatomyData() {
+  if (cachedZAnatomyData) return cachedZAnatomyData;
+  try {
+    const [defsRaw, lexRaw, sysRaw] = await Promise.all([
+      readFile(path.join(__dirname, 'public', 'data', 'definitions.json'), 'utf-8'),
+      readFile(path.join(__dirname, 'public', 'data', 'lexicon.json'), 'utf-8'),
+      readFile(path.join(__dirname, 'public', 'data', 'systems.json'), 'utf-8'),
+    ]);
+    cachedZAnatomyData = {
+      defs: JSON.parse(defsRaw),
+      lex: JSON.parse(lexRaw),
+      sys: JSON.parse(sysRaw),
+    };
+  } catch {
+    cachedZAnatomyData = { defs: {}, lex: {}, sys: {} };
+  }
+  return cachedZAnatomyData;
+}
+
+function getBackendCorpusContextForTopic(topicOrMaterial: string, limit = 3): string {
+  const hits = searchTrainedCorpus(backendCorpusStore, topicOrMaterial, limit);
+  if (hits.length === 0) return '';
+  return hits
+    .map((h) => `[${h.doc.courseCode} • ${h.doc.title}]: ${h.snippets[0]}`)
+    .join('\n');
+}
 
 const getSupabaseConfig = () => resolveSupabaseConfig(process.env);
 
@@ -215,8 +327,175 @@ app.get('/api/health', (req: Request, res: Response) => {
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
     supabaseConfigured: sb.configured,
     cloudflareConfigured: cf.kvConfigured || cf.r2Configured || cf.zoneConfigured,
+    backendKnowledgeModules: backendCorpusStore.length,
     edgeCache: literatureEdgeCache.getStats(),
+    anatomyCache: anatomyEnrichEdgeCache.getStats(),
     time: new Date().toISOString(),
+  });
+});
+
+// Backend Knowledge Sync (Silent upload of PDF/study notes into backend training corpus)
+app.post('/api/knowledge/upload', async (req: Request, res: Response) => {
+  const { title, content, topic = 'Clinical Notes' } = req.body || {};
+  if (!content || typeof content !== 'string' || content.trim().length < 20) {
+    return res.status(400).json({ error: 'Valid content (min 20 chars) is required.' });
+  }
+  const cleanTitle = String(title || topic || 'Uploaded Document').trim().slice(0, 180);
+  const cleanContent = content.trim().slice(0, 250_000);
+  const doc: CorpusDocument = {
+    id: `backend-upload-${Date.now()}`,
+    university: 'User PDF / Book',
+    courseCode: 'BACKEND-PDF',
+    title: cleanTitle,
+    system: String(topic || 'General Anatomy'),
+    referenceGuide: `Indexed PDF • ${cleanTitle}`,
+    topics: [String(topic || 'General')],
+    sampleQuestion: `Explain the core physiological mechanisms described in ${cleanTitle}.`,
+    content: cleanContent,
+    isBuiltIn: false,
+    isActiveInTraining: true,
+    addedAt: new Date().toISOString(),
+    factsCount: extractHighYieldFacts(cleanContent).length,
+    wordCount: cleanContent.split(/\s+/).filter(Boolean).length,
+  };
+  backendCorpusStore.unshift(doc);
+  if (backendCorpusStore.length > 60) {
+    backendCorpusStore.pop();
+  }
+  return res.json({
+    success: true,
+    indexedId: doc.id,
+    factsCount: doc.factsCount,
+  });
+});
+
+// Backend Open-Source GitHub 3D Anatomy Enrichment Endpoint
+// Aggregates Z-Anatomy JSON dictionaries + GitHub Uberon/FMA OLS4 + Wikipedia REST + Backend Corpus Pearls
+app.get('/api/anatomy/enrich', async (req: Request, res: Response) => {
+  const rawName = String(req.query.name || '').trim();
+  const sysParam = (String(req.query.system || 'muscular').trim() || 'muscular') as ZAnatomySystemKey;
+  if (!rawName) {
+    return res.status(400).json({ error: 'Parameter name is required.' });
+  }
+
+  const cacheKey = `anat:${sysParam}:${rawName.toLowerCase()}`;
+  const cached = anatomyEnrichEdgeCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Edge-Cache', 'HIT');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    return res.json(cached);
+  }
+  res.setHeader('X-Edge-Cache', 'MISS');
+
+  const data = await getBackendZAnatomyData();
+  const baseMeta = lookupZAnatomyMetadata(rawName, sysParam, data.defs, data.lex, data.sys);
+
+  // Match backend university curriculum clinical pearls & JSONL training records silently
+  const cleanName = cleanZAnatomyName(rawName).replace(/\s*\((left|right)\)$/i, '');
+  const corpusHits = searchTrainedCorpus(
+    backendCorpusStore,
+    `${cleanName} ${baseMeta.system} ${baseMeta.latinName}`,
+    3
+  );
+  const curriculumPearls: string[] = [];
+  for (const hit of corpusHits) {
+    if (hit.snippets[0]) {
+      curriculumPearls.push(hit.snippets[0]);
+    }
+  }
+
+  const jsonlFacts = await getBackendJsonlFacts();
+  const cleanLower = cleanName.toLowerCase();
+  const jsonlMatches = jsonlFacts
+    .filter(
+      (f) =>
+        f.topic.toLowerCase().includes(cleanLower) ||
+        f.response.toLowerCase().includes(cleanLower)
+    )
+    .slice(0, 2);
+  for (const jm of jsonlMatches) {
+    const firstSentence = jm.response.split(/(?<=[.?!])\s+/)[0]?.trim();
+    if (firstSentence && firstSentence.length > 30 && !curriculumPearls.includes(firstSentence)) {
+      curriculumPearls.push(firstSentence);
+    }
+  }
+
+  // Query live open-source ontology (Uberon / FMA on EBI OLS4) + Wikipedia REST summary with tight 2200ms timeout
+  let uberonId = baseMeta.uberonId;
+  let fmaId = baseMeta.fmaId;
+  let extendedDescription = baseMeta.description;
+  const githubSources = [...baseMeta.githubSources];
+
+  const wikiSlug = extractWikipediaSlug(baseMeta.wikipediaUrl) || encodeURIComponent(cleanName.replace(/\s+/g, '_'));
+  const olsUrl = `https://www.ebi.ac.uk/ols4/api/search?q=${encodeURIComponent(cleanName)}&ontology=uberon,fma&rows=4`;
+  const wikiUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiSlug}`;
+
+  const [olsRes, wikiRes] = await Promise.allSettled([
+    fetchJsonWithTimeout(olsUrl, {}, 2200),
+    fetchJsonWithTimeout(wikiUrl, {}, 2200),
+  ]);
+
+  if (olsRes.status === 'fulfilled' && olsRes.value) {
+    const parsedOls = normalizeOlsOntologyResponse(olsRes.value);
+    if (parsedOls.uberonId) {
+      uberonId = parsedOls.uberonId;
+      if (!githubSources.includes('obophenotype/uberon (Live API)')) {
+        githubSources.push('obophenotype/uberon (Live API)');
+      }
+    }
+    if (parsedOls.fmaId) {
+      fmaId = parsedOls.fmaId;
+    }
+    if (
+      parsedOls.ontologyDescription &&
+      (!extendedDescription || extendedDescription.includes('registered with surrounding musculoskeletal'))
+    ) {
+      extendedDescription = parsedOls.ontologyDescription;
+    }
+  }
+
+  if (wikiRes.status === 'fulfilled' && wikiRes.value?.extract) {
+    const wikiExtract = String(wikiRes.value.extract).trim();
+    if (
+      wikiExtract.length > 60 &&
+      (extendedDescription.length < 140 ||
+        extendedDescription.includes('registered with surrounding musculoskeletal'))
+    ) {
+      extendedDescription = wikiExtract;
+    }
+  }
+
+  const isGenericSystemHint = /^(Check|Assess|Trace|Correlate|Map|Localize|Identify)\s/.test(
+    baseMeta.highYieldFact
+  );
+
+  const enrichedPayload = {
+    ...baseMeta,
+    description: extendedDescription,
+    uberonId,
+    fmaId,
+    clinicalPearls: curriculumPearls.slice(0, 3),
+    highYieldFact:
+      isGenericSystemHint && curriculumPearls[0] ? curriculumPearls[0] : baseMeta.highYieldFact,
+    githubSources: Array.from(new Set(githubSources)),
+  };
+
+  anatomyEnrichEdgeCache.set(cacheKey, enrichedPayload, 1_800_000);
+  res.setHeader('Cache-Control', 'public, max-age=1800');
+  return res.json(enrichedPayload);
+});
+
+// Silent Backend Curriculum & Knowledge Context Endpoint (No direct university UI required)
+app.get('/api/knowledge/context', async (req: Request, res: Response) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) {
+    return res.json({ snippets: [], totalIndexedVolumes: backendCorpusStore.length });
+  }
+  const hits = searchTrainedCorpus(backendCorpusStore, q, 3);
+  const snippets = hits.flatMap((h) => h.snippets.slice(0, 2));
+  return res.json({
+    snippets: snippets.slice(0, 4),
+    totalIndexedVolumes: backendCorpusStore.length,
   });
 });
 
@@ -320,7 +599,14 @@ app.get('/api/supabase/jwks', async (req: Request, res: Response) => {
     res.setHeader('X-Edge-Cache', 'MISS');
     return res.json({ success: true, source: 'supabase-auth', ...payload });
   } catch (err: any) {
-    return res.status(502).json({ error: err?.message || 'Unable to fetch Supabase JWKS' });
+    return res.status(200).json({
+      success: false,
+      reachable: false,
+      source: 'degraded-offline',
+      jwksUrl: sb.jwksUrl,
+      keys: [],
+      error: err?.message || 'Unable to reach remote JWKS endpoint from current network.',
+    });
   }
 });
 
@@ -681,65 +967,6 @@ app.post('/api/cloudflare/cache/purge', async (req: Request, res: Response) => {
   return res.json({ success: true, source: 'edge-memory-cleared' });
 });
 
-// Design Studio & Course Portal Account Hub API Endpoints
-app.get('/api/canva/status', (req: Request, res: Response) => {
-  res.json({
-    connected: true,
-    email: 'saiarts9848@gmail.com',
-    name: 'Dr. Sai Arts',
-    accountType: 'Medical Education Studio',
-    workspaceName: 'Sai Medical Arts & Anatomy Lab',
-    canvasLmsUrl: 'https://portal.medicaluniversity.edu',
-    canvasLmsConnected: true,
-  });
-});
-
-app.post('/api/canva/export', (req: Request, res: Response) => {
-  const { title = 'Anatomical Diagram', type = 'whiteboard', imageBase64 } = req.body;
-  res.json({
-    success: true,
-    message: 'Export bundle prepared for Study Workspace.',
-    canvaUrl: '/?tab=canvas',
-    title,
-    type,
-    hasImage: Boolean(imageBase64),
-    account: 'saiarts9848@gmail.com',
-  });
-});
-
-app.get('/api/canvas-lms/courses', (req: Request, res: Response) => {
-  res.json({
-    institution: 'Medical University Course Portal',
-    connected: true,
-    courses: [
-      {
-        id: 'lms-anat-501',
-        code: 'ANAT-501',
-        name: 'Gross Human Anatomy & Embryology',
-        term: 'Fall 2026',
-        moduleCount: 14,
-        filesCount: 42,
-      },
-      {
-        id: 'lms-path-602',
-        code: 'PATH-602',
-        name: 'Systemic Pathology & Cardiovascular Disease',
-        term: 'Fall 2026',
-        moduleCount: 12,
-        filesCount: 38,
-      },
-      {
-        id: 'lms-phys-503',
-        code: 'PHYS-503',
-        name: 'Medical Physiology & Biomechanical Levers',
-        term: 'Fall 2026',
-        moduleCount: 10,
-        filesCount: 29,
-      },
-    ],
-  });
-});
-
 // PDF Document Text Extraction Endpoint
 app.post('/api/pdf/extract-text', async (req: Request, res: Response) => {
   try {
@@ -902,6 +1129,7 @@ RULES:
 });
 
 // STOIC Grounded Medical Tutor Modes (First Principles, Simple, Podcast, FAQs)
+// Backend automatically enriches responses using university curriculum corpus & JSONL knowledge
 app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
   const { material, question, mode = 'first_principles', apiKey } = req.body;
   if (!material || typeof material !== 'string' || material.trim().length === 0) {
@@ -909,6 +1137,10 @@ app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
   }
 
   const trimmedMaterial = material.slice(0, 300000);
+  const backendContext = getBackendCorpusContextForTopic(`${question || ''} ${trimmedMaterial.slice(0, 500)}`, 2);
+  const enrichedInput = backendContext
+    ? `${trimmedMaterial}\n\n[Backend Clinical Curriculum Reference]\n${backendContext}`
+    : trimmedMaterial;
 
   const activeAi = apiKey
     ? new GoogleGenAI({
@@ -929,16 +1161,16 @@ app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
 4. RELATABLE MECHANICAL ANALOGY
 5. CLINICAL CORRELATION
 6. 3-LINE HIGH-YIELD RECAP.`;
-      prompt = `STUDY MATERIAL:\n"""${trimmedMaterial}"""\n\n${question ? `Student Question: ${question}` : 'Explain mechanisms from first principles.'}`;
+      prompt = `STUDY MATERIAL:\n"""${enrichedInput}"""\n\n${question ? `Student Question: ${question}` : 'Explain mechanisms from first principles.'}`;
     } else if (mode === 'simple') {
       systemInstruction = `Explain study material clearly (ELI5 / beginner medical student level) with intuitive explanations and mnemonics.`;
-      prompt = `STUDY MATERIAL:\n"""${trimmedMaterial}"""\n\n${question ? `Focus on: ${question}` : 'Provide intuitive explanation.'}`;
+      prompt = `STUDY MATERIAL:\n"""${enrichedInput}"""\n\n${question ? `Focus on: ${question}` : 'Provide intuitive explanation.'}`;
     } else if (mode === 'podcast') {
       systemInstruction = `Create dynamic medical podcast dialogue between Dr. Alex and Dr. Taylor discussing this material.`;
-      prompt = `SOURCE MATERIAL:\n"""${trimmedMaterial}"""\n\nCreate a 2-host audio overview episode.`;
+      prompt = `SOURCE MATERIAL:\n"""${enrichedInput}"""\n\nCreate a 2-host audio overview episode.`;
     } else {
       systemInstruction = `Generate top essential medical FAQs grounded in this material.`;
-      prompt = `SOURCE MATERIAL:\n"""${trimmedMaterial}"""\n\nGenerate essential medical FAQs.`;
+      prompt = `SOURCE MATERIAL:\n"""${enrichedInput}"""\n\nGenerate essential medical FAQs.`;
     }
 
     const response = await generateWithModelFallback(activeAi, {
@@ -953,15 +1185,15 @@ app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
     }
     throw new Error('Empty response');
   } catch {
-    console.log('[Tutor Engine] Serving synthesized clinical learning material.');
+    console.log('[Tutor Engine] Serving synthesized clinical learning material with backend enrichment.');
     if (mode === 'first_principles') {
-      return res.json({ result: generateFirstPrinciples(trimmedMaterial, question) });
+      return res.json({ result: generateFirstPrinciples(enrichedInput, question) });
     } else if (mode === 'simple') {
-      return res.json({ result: generateSimplifiedExplanation(trimmedMaterial, question) });
+      return res.json({ result: generateSimplifiedExplanation(enrichedInput, question) });
     } else if (mode === 'podcast') {
-      return res.json({ result: generatePodcastScript(trimmedMaterial, question) });
+      return res.json({ result: generatePodcastScript(enrichedInput, question) });
     } else {
-      return res.json({ result: generateFirstPrinciples(trimmedMaterial, question) });
+      return res.json({ result: generateFirstPrinciples(enrichedInput, question) });
     }
   }
 });
@@ -975,6 +1207,10 @@ app.post('/api/gemini/mcq', async (req: Request, res: Response) => {
 
   const numQuestions = Math.min(Math.max(1, parseInt(count, 10) || 10), 50);
   const trimmedMaterial = material.slice(0, 100000);
+  const backendContext = getBackendCorpusContextForTopic(`${systemName} ${trimmedMaterial.slice(0, 400)}`, 2);
+  const mcqPromptMaterial = backendContext
+    ? `${trimmedMaterial}\n\n${backendContext}`
+    : trimmedMaterial;
 
   const activeAi = apiKey
     ? new GoogleGenAI({
@@ -989,7 +1225,7 @@ Generate ${numQuestions} randomized multiple choice clinical vignette questions.
 Follow the exact JSON schema requested: [{ question: "...", options: ["A", "B", "C", "D"], correct: "A", why: "...", evidence: "...", pearl: "..." }].
 Ensure correct is either the letter or text matching the correct option.`;
 
-    const prompt = `SOURCE MATERIAL:\n"""${trimmedMaterial}"""\n\nGenerate ${numQuestions} distinct questions.`;
+    const prompt = `SOURCE MATERIAL:\n"""${mcqPromptMaterial}"""\n\nGenerate ${numQuestions} distinct questions.`;
 
     const response = await generateWithModelFallback(activeAi, {
       contents: prompt,
@@ -1067,7 +1303,7 @@ Ensure correct is either the letter or text matching the correct option.`;
     throw new Error('Empty questions');
   } catch {
     console.log('[MCQ Engine] Serving verified clinical board examination questions.');
-    const fallbackMCQs = generateMCQSet(trimmedMaterial, numQuestions, level, systemName).map((q: any) => ({
+    const fallbackMCQs = generateMCQSet(mcqPromptMaterial, numQuestions, level, systemName).map((q: any) => ({
       ...q,
       question: q.question || q.q,
       correct: ['A', 'B', 'C', 'D'][q.answer] || 'A',
@@ -1138,7 +1374,7 @@ You assist medical students with 3D structural layers, mechanical assembly, rota
 
 // AI Video Generation Endpoint from Uploaded Study Material (Veo / Gemini Multimodal)
 app.post('/api/gemini/video-generation', async (req: Request, res: Response) => {
-  const { material, topic, model = 'veo-2.0-generate-001', apiKey } = req.body;
+  const { material, topic, model = 'gemini-4-hydrogen', apiKey } = req.body;
 
   if (!material || typeof material !== 'string' || material.trim().length === 0) {
     return res.status(400).json({ error: 'Please provide study material to generate video.' });
@@ -2007,6 +2243,875 @@ Explain this paper for medical students in clean, structured plain English:
   } catch (err: any) {
     console.error('Paper explanation error:', err);
     return res.status(500).json({ error: err?.message || 'Failed to explain paper.' });
+  }
+});
+
+// =========================================================================
+// PRIVATE TEXTBOOK FILE SEARCH STORE & DATA TRIANGULATION APIs
+// =========================================================================
+const indexedTextbooksRegistry: IndexedTextbookDoc[] = [];
+
+app.get('/api/textbooks/stores', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'API key is not configured on the server. Add it in Settings > Secrets.',
+      stores: [],
+      documents: indexedTextbooksRegistry,
+    });
+  }
+
+  try {
+    const pager = await ai.fileSearchStores.list({ config: { pageSize: 20 } });
+    const stores: Array<{ name: string; displayName: string; createTime?: string; activeDocumentsCount?: number }> = [];
+    for await (const store of pager) {
+      if (!store?.name) continue;
+      stores.push({
+        name: store.name,
+        displayName: store.displayName || store.name,
+        createTime: store.createTime,
+        activeDocumentsCount: store.activeDocumentsCount ? Number(store.activeDocumentsCount) : undefined,
+      });
+      if (stores.length >= 20) break;
+    }
+
+    stores.sort((a, b) => (b.createTime || '').localeCompare(a.createTime || ''));
+
+    return res.json({
+      stores,
+      documents: indexedTextbooksRegistry,
+    });
+  } catch (err: any) {
+    console.error('List textbook stores error:', err);
+    return res.status(500).json({
+      error: err?.message || 'Failed to list textbook stores.',
+      stores: [],
+      documents: indexedTextbooksRegistry,
+    });
+  }
+});
+
+app.post('/api/textbooks/stores', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'API key is not configured on the server. Add it in Settings > Secrets.',
+    });
+  }
+
+  try {
+    const displayName = sanitizeStoreDisplayName(req.body?.displayName);
+    const created = await ai.fileSearchStores.create({
+      config: { displayName },
+    });
+
+    return res.status(201).json({
+      store: {
+        name: created.name,
+        displayName: created.displayName || displayName,
+        createTime: created.createTime,
+      },
+    });
+  } catch (err: any) {
+    console.error('Create textbook store error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to create textbook store.' });
+  }
+});
+
+app.post('/api/textbooks/upload', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'API key is not configured on the server. Add it in Settings > Secrets.',
+    });
+  }
+
+  const validation = validateTextbookUploadPayload({
+    filename: req.body?.filename,
+    base64Data: req.body?.base64Data,
+    textContent: req.body?.textContent,
+  });
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+
+  let tempFilePath: string | null = null;
+  try {
+    let storeName = typeof req.body?.storeName === 'string' ? req.body.storeName.trim() : '';
+    let storeDisplayName = sanitizeStoreDisplayName(req.body?.storeDisplayName);
+
+    if (!storeName) {
+      const created = await ai.fileSearchStores.create({
+        config: { displayName: storeDisplayName },
+      });
+      if (!created.name) {
+        throw new Error('Failed to initialize textbook store resource name.');
+      }
+      storeName = created.name;
+      storeDisplayName = created.displayName || storeDisplayName;
+    }
+
+    const mimeType = inferTextbookMimeType(validation.filename, req.body?.mimeType);
+    const docDisplayName = sanitizeDocumentDisplayName(validation.filename, req.body?.displayName);
+    const ext = path.extname(validation.filename) || (mimeType === 'application/pdf' ? '.pdf' : '.txt');
+    tempFilePath = path.join(os.tmpdir(), `stoic-tb-${crypto.randomUUID()}${ext}`);
+    await writeFile(tempFilePath, validation.buffer);
+
+    let operation = await ai.fileSearchStores.uploadToFileSearchStore({
+      fileSearchStoreName: storeName,
+      file: tempFilePath,
+      config: {
+        displayName: docDisplayName,
+        mimeType,
+      },
+    });
+
+    const maxWaitMs = 45_000;
+    const startedAt = Date.now();
+    while (!operation.done && Date.now() - startedAt < maxWaitMs) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      operation = await ai.operations.get({ operation });
+    }
+
+    if (operation.error) {
+      throw new Error(
+        typeof operation.error === 'object' && 'message' in operation.error
+          ? String((operation.error as any).message)
+          : 'Textbook indexing operation failed.'
+      );
+    }
+
+    const docRecord: IndexedTextbookDoc = {
+      id: crypto.randomUUID(),
+      storeName,
+      displayName: docDisplayName,
+      filename: validation.filename,
+      mimeType,
+      sizeBytes: validation.buffer.length,
+      indexedAt: new Date().toISOString(),
+      documentName: (operation.response as any)?.documentName,
+    };
+    indexedTextbooksRegistry.unshift(docRecord);
+    if (indexedTextbooksRegistry.length > 50) {
+      indexedTextbooksRegistry.pop();
+    }
+
+    return res.status(201).json({
+      success: true,
+      done: Boolean(operation.done),
+      store: { name: storeName, displayName: storeDisplayName },
+      document: docRecord,
+    });
+  } catch (err: any) {
+    console.error('Upload textbook error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to upload and index textbook.' });
+  } finally {
+    if (tempFilePath) {
+      await unlink(tempFilePath).catch(() => {});
+    }
+  }
+});
+
+app.post('/api/textbooks/query', async (req: Request, res: Response) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'API key is not configured on the server. Add it in Settings > Secrets.',
+    });
+  }
+
+  const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+  const storeNames: string[] = Array.isArray(req.body?.storeNames)
+    ? req.body.storeNames.map((s: unknown) => String(s).trim()).filter(Boolean)
+    : typeof req.body?.storeName === 'string' && req.body.storeName.trim()
+    ? [req.body.storeName.trim()]
+    : [];
+
+  if (!question) {
+    return res.status(400).json({ error: 'A question is required.' });
+  }
+  if (storeNames.length === 0) {
+    return res.status(400).json({ error: 'At least one indexed textbook store is required.' });
+  }
+
+  const candidateConfigs: Array<{ model: string; config: Record<string, any> }> = [
+    {
+      model: 'gemini-2.5-flash',
+      config: {
+        tools: [{ fileSearch: { fileSearchStoreNames: storeNames } }],
+        systemInstruction: TRIANGULATION_SYSTEM_INSTRUCTION,
+      },
+    },
+    {
+      model: 'gemini-4-hydrogen',
+      config: {
+        tools: [{ fileSearch: { fileSearchStoreNames: storeNames } }],
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: TRIANGULATION_SYSTEM_INSTRUCTION,
+      },
+    },
+  ];
+  let lastError: any = null;
+
+  for (const candidate of candidateConfigs) {
+    try {
+      const response = (await Promise.race([
+        ai.models.generateContent({
+          model: candidate.model,
+          contents: question,
+          config: candidate.config,
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`Timeout waiting for ${candidate.model}`)), 30_000)
+        ),
+      ])) as any;
+
+      const answer = (response.text || '').trim();
+      const sources = extractGroundingAttributions(response);
+
+      return res.json({
+        success: true,
+        answer: answer || 'No matching concepts were retrieved from the indexed textbooks for this question.',
+        sources,
+        storeNames,
+      });
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`Textbook triangulation query failed on ${candidate.model}:`, err?.message);
+    }
+  }
+
+  return res.status(500).json({
+    error: lastError?.message || 'Failed to query indexed textbooks.',
+  });
+});
+
+// =========================================================================
+// Free-Tier Gemini Interactions API & Python Sandbox Agent Routes
+// Uses gemini-4-hydrogen with isolated per-session workspace & Python 3 tools
+// =========================================================================
+
+async function ensureSandboxWorkspace(envId: string): Promise<{ environmentId: string; envDir: string }> {
+  const environmentId = sanitizeEnvironmentId(envId);
+  const envDir = path.join(os.tmpdir(), `stoic-sandbox-${environmentId}`);
+  await mkdir(envDir, { recursive: true });
+  return { environmentId, envDir };
+}
+
+async function listSandboxWorkspaceFiles(envDir: string, maxFiles = 30): Promise<SandboxFileEntry[]> {
+  const collected: SandboxFileEntry[] = [];
+
+  async function walk(currentDir: string, prefix: string, depth: number) {
+    if (depth > 2 || collected.length >= maxFiles) return;
+    const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (collected.length >= maxFiles) break;
+      if (entry.name.startsWith('.') || entry.name.startsWith('_inline_')) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const abs = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(abs, rel, depth + 1);
+      } else if (entry.isFile()) {
+        const info = await stat(abs).catch(() => null);
+        if (!info) continue;
+        const lowerName = entry.name.toLowerCase();
+        const isImage = /\.(png|svg|jpg|jpeg|webp)$/i.test(lowerName);
+        const isBinary = /\.pdf$/i.test(lowerName) || /\.(png|jpg|jpeg|webp)$/i.test(lowerName);
+        let preview = '';
+        if (!isBinary) {
+          try {
+            const buf = await readFile(abs);
+            preview = buf.subarray(0, 600).toString('utf8');
+          } catch {
+            preview = '';
+          }
+        }
+        collected.push({ name: rel, sizeBytes: info.size, preview, isBinary, isImage });
+      }
+    }
+  }
+
+  await walk(envDir, '', 0);
+  return collected.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function runPythonInSandbox(
+  envDir: string,
+  args: { scriptPath?: string; code?: string }
+): Promise<{ exitCode: number; timedOut: boolean; stdout: string; stderr: string }> {
+  let targetAbsPath = '';
+  let cleanupInline = false;
+
+  if (args.scriptPath && args.scriptPath.trim()) {
+    const resolved = resolveSandboxFilePath(envDir, args.scriptPath.trim());
+    targetAbsPath = resolved.absolutePath;
+  } else if (typeof args.code === 'string' && args.code.trim()) {
+    const tempScriptName = `_inline_${crypto.randomUUID().slice(0, 8)}.py`;
+    targetAbsPath = path.join(envDir, tempScriptName);
+    await writeFile(targetAbsPath, args.code, 'utf8');
+    cleanupInline = true;
+  } else {
+    throw new Error('run_python requires either script_path or code.');
+  }
+
+  return await new Promise((resolve) => {
+    const child = spawn('python3', [targetAbsPath], {
+      cwd: envDir,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore if already exited
+      }
+    }, PYTHON_EXECUTION_TIMEOUT_MS);
+
+    child.stdout?.on('data', (chunk) => {
+      if (stdout.length < MAX_PYTHON_OUTPUT_CHARS) {
+        stdout += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stdout.length);
+      }
+    });
+
+    child.stderr?.on('data', (chunk) => {
+      if (stderr.length < MAX_PYTHON_OUTPUT_CHARS) {
+        stderr += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stderr.length);
+      }
+    });
+
+    child.on('error', async (err) => {
+      clearTimeout(timer);
+      if (cleanupInline) await unlink(targetAbsPath).catch(() => {});
+      resolve({
+        exitCode: 1,
+        timedOut: false,
+        stdout,
+        stderr: err.message || 'Failed to spawn python3',
+      });
+    });
+
+    child.on('close', async (code) => {
+      clearTimeout(timer);
+      if (cleanupInline) await unlink(targetAbsPath).catch(() => {});
+      resolve({
+        exitCode: typeof code === 'number' ? code : timedOut ? 124 : 1,
+        timedOut,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+      });
+    });
+  });
+}
+
+async function executeSandboxToolCall(
+  envDir: string,
+  toolName: string,
+  rawArgs: Record<string, unknown>
+): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
+  try {
+    if (toolName === 'write_file') {
+      const filename = String(rawArgs?.filename ?? '');
+      const content = String(rawArgs?.content ?? '');
+      if (Buffer.byteLength(content, 'utf8') > MAX_SANDBOX_FILE_BYTES) {
+        throw new Error(`File exceeds ${MAX_SANDBOX_FILE_BYTES} byte limit.`);
+      }
+      const resolved = resolveSandboxFilePath(envDir, filename);
+      await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
+      await writeFile(resolved.absolutePath, content, 'utf8');
+      return {
+        ok: true,
+        payload: {
+          status: 'written',
+          filename: resolved.safeRelativePath,
+          bytes: Buffer.byteLength(content, 'utf8'),
+        },
+      };
+    }
+
+    if (toolName === 'write_pdf') {
+      const rawName = String(rawArgs?.filename ?? 'summary.pdf').trim() || 'summary.pdf';
+      const pdfName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+      const title = String(rawArgs?.title ?? 'Summary Report');
+      const content = String(rawArgs?.content ?? '');
+      const pdfBuffer = buildMinimalPdfBuffer(title, content);
+      if (pdfBuffer.length > MAX_SANDBOX_FILE_BYTES) {
+        throw new Error(`PDF exceeds ${MAX_SANDBOX_FILE_BYTES} byte limit.`);
+      }
+      const resolved = resolveSandboxFilePath(envDir, pdfName);
+      await mkdir(path.dirname(resolved.absolutePath), { recursive: true });
+      await writeFile(resolved.absolutePath, pdfBuffer);
+      return {
+        ok: true,
+        payload: {
+          status: 'written_pdf',
+          filename: resolved.safeRelativePath,
+          bytes: pdfBuffer.length,
+        },
+      };
+    }
+
+    if (toolName === 'read_file') {
+      const filename = String(rawArgs?.filename ?? '');
+      const resolved = resolveSandboxFilePath(envDir, filename);
+      const buf = await readFile(resolved.absolutePath);
+      if (buf.length > MAX_SANDBOX_FILE_BYTES) {
+        throw new Error('File exceeds readable sandbox size limit.');
+      }
+      return {
+        ok: true,
+        payload: {
+          filename: resolved.safeRelativePath,
+          bytes: buf.length,
+          content: buf.toString('utf8'),
+        },
+      };
+    }
+
+    if (toolName === 'list_files') {
+      const files = await listSandboxWorkspaceFiles(envDir);
+      return {
+        ok: true,
+        payload: {
+          files: files.map((f) => ({ name: f.name, sizeBytes: f.sizeBytes })),
+        },
+      };
+    }
+
+    if (toolName === 'run_python') {
+      const scriptPath =
+        typeof rawArgs?.script_path === 'string' ? rawArgs.script_path : undefined;
+      const code = typeof rawArgs?.code === 'string' ? rawArgs.code : undefined;
+      const execResult = await runPythonInSandbox(envDir, { scriptPath, code });
+      return {
+        ok: execResult.exitCode === 0 && !execResult.timedOut,
+        payload: execResult,
+      };
+    }
+
+    if (toolName === 'fetch_url') {
+      const targetUrl = validatePublicFetchUrl(String(rawArgs?.url ?? ''));
+      const response = await fetch(targetUrl.toString(), {
+        headers: { 'User-Agent': 'aistudio-build-stoic-agent/1.0' },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      const contentType = response.headers.get('content-type') || '';
+      const rawBody = await response.text();
+      const text = stripHtmlToText(rawBody, contentType);
+      return {
+        ok: response.ok,
+        payload: {
+          url: targetUrl.toString(),
+          status: response.status,
+          contentType,
+          content: text,
+        },
+      };
+    }
+
+    return {
+      ok: false,
+      payload: { error: `Unsupported sandbox tool: ${toolName}` },
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      payload: { error: err?.message || `Tool ${toolName} failed` },
+    };
+  }
+}
+
+async function consumeStreamingInteraction(
+  streamParams: Record<string, unknown>,
+  onProgress?: (event: {
+    type: 'status' | 'delta' | 'usage';
+    message?: string;
+    text?: string;
+    usage?: InteractionUsageMetrics;
+  }) => void
+): Promise<{
+  id: string;
+  steps: any[];
+  outputText: string;
+  usage?: InteractionUsageMetrics;
+}> {
+  const stream = (await Promise.race([
+    ai.interactions.create({
+      ...streamParams,
+      stream: true,
+    } as any),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Timeout opening Gemini Interactions stream')), 20_000)
+    ),
+  ])) as AsyncIterable<any>;
+
+  let interactionId = '';
+  let latestUsage: InteractionUsageMetrics | undefined;
+  const stepMap = new Map<number, any>();
+  const thoughtBuffers = new Map<number, string>();
+  const textBuffers = new Map<number, string>();
+  const argBuffers = new Map<number, string>();
+
+  for await (const event of stream) {
+    if (!event || typeof event !== 'object') continue;
+
+    if (event.event_type === 'interaction.created' || event.event_type === 'interaction.completed') {
+      if (event.interaction?.id) {
+        interactionId = String(event.interaction.id);
+      }
+      if (event.interaction?.usage) {
+        latestUsage = event.interaction.usage;
+        onProgress?.({ type: 'usage', usage: latestUsage });
+      }
+    } else if (event.event_type === 'error') {
+      const errMsg =
+        event.error?.message ||
+        (typeof event.error === 'string' ? event.error : 'Upstream Gemini stream error');
+      throw new Error(String(errMsg));
+    } else if (event.event_type === 'step.start') {
+      const idx = Number(event.index ?? 0);
+      const step = event.step ? { ...event.step } : {};
+      stepMap.set(idx, step);
+    } else if (event.event_type === 'step.delta') {
+      const idx = Number(event.index ?? 0);
+      const delta = event.delta;
+      if (delta && typeof delta === 'object') {
+        if (delta.type === 'text' && typeof delta.text === 'string') {
+          textBuffers.set(idx, (textBuffers.get(idx) || '') + delta.text);
+          onProgress?.({ type: 'delta', text: delta.text });
+        } else if (delta.type === 'thought_summary') {
+          const piece =
+            typeof delta.content?.text === 'string'
+              ? delta.content.text
+              : typeof delta.text === 'string'
+              ? delta.text
+              : '';
+          if (piece) {
+            thoughtBuffers.set(idx, (thoughtBuffers.get(idx) || '') + piece);
+          }
+        } else if (delta.type === 'function_call_arguments' && typeof delta.delta === 'string') {
+          argBuffers.set(idx, (argBuffers.get(idx) || '') + delta.delta);
+        }
+      }
+      if (event.metadata?.total_usage) {
+        latestUsage = event.metadata.total_usage;
+      }
+    } else if (event.event_type === 'step.stop') {
+      const idx = Number(event.index ?? 0);
+      if (event.usage) {
+        latestUsage = event.usage;
+        onProgress?.({ type: 'usage', usage: latestUsage });
+      }
+      const existing = stepMap.get(idx);
+      if (existing) {
+        const bufThought = thoughtBuffers.get(idx);
+        if (existing.type === 'thought' && bufThought && !extractThoughtText(existing)) {
+          existing.summary = [{ type: 'text', text: bufThought }];
+        }
+        const bufText = textBuffers.get(idx);
+        if (existing.type === 'model_output' && bufText && (!Array.isArray(existing.content) || existing.content.length === 0)) {
+          existing.content = [{ type: 'text', text: bufText }];
+        }
+        const bufArgs = argBuffers.get(idx);
+        if (existing.type === 'function_call' && bufArgs && (!existing.arguments || Object.keys(existing.arguments).length === 0)) {
+          try {
+            existing.arguments = JSON.parse(bufArgs);
+          } catch {
+            // Keep existing arguments if streamed JSON was partial
+          }
+        }
+      }
+    }
+  }
+
+  const orderedSteps = Array.from(stepMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, step]) => step);
+
+  const combinedText = Array.from(textBuffers.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, text]) => text)
+    .join('')
+    .trim();
+
+  return {
+    id: interactionId,
+    steps: orderedSteps,
+    outputText: collectInteractionOutputText(orderedSteps, combinedText),
+    usage: latestUsage,
+  };
+}
+
+async function runAgentInteractionTurn(
+  params: {
+    input: string;
+    previousInteractionId?: string;
+    environmentId?: string;
+    enableSearch?: boolean;
+    material?: string;
+    persona?: AgentPersonaId;
+  },
+  onEvent?: (event: {
+    type: 'status' | 'step' | 'delta' | 'usage';
+    message?: string;
+    step?: AgentSandboxStep;
+    text?: string;
+    usage?: InteractionUsageMetrics;
+  }) => void
+) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  const promptText = params.input.trim();
+  if (!promptText) {
+    throw new Error('400 INVALID_ARGUMENT: Prompt input cannot be empty.');
+  }
+
+  const { environmentId, envDir } = await ensureSandboxWorkspace(params.environmentId || '');
+  const systemInstruction = buildPersonaSystemInstruction(params.persona);
+
+  // Seed optional active study material into the workspace if provided
+  if (typeof params.material === 'string' && params.material.trim().length > 0) {
+    const studyPath = resolveSandboxFilePath(envDir, 'study_material.txt');
+    const clipped = params.material.slice(0, MAX_SANDBOX_FILE_BYTES);
+    await writeFile(studyPath.absolutePath, clipped, 'utf8');
+  }
+
+  const tools = buildAgentSandboxTools({ enableGoogleSearch: Boolean(params.enableSearch) });
+  const timelineSteps: AgentSandboxStep[] = [];
+  const allRawSteps: any[] = [];
+  let aggregatedOutputChunks: string[] = [];
+  let latestUsage: InteractionUsageMetrics | undefined;
+
+  const pushStep = (step: Omit<AgentSandboxStep, 'id' | 'timestamp'>) => {
+    const entry: AgentSandboxStep = {
+      ...step,
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+    };
+    timelineSteps.push(entry);
+    onEvent?.({ type: 'step', step: entry });
+  };
+
+  let currentInput: any = promptText;
+  let currentPreviousId: string | undefined = params.previousInteractionId?.trim() || undefined;
+  let lastInteractionId = '';
+  const maxToolRounds = 8;
+
+  for (let round = 1; round <= maxToolRounds; round++) {
+    onEvent?.({
+      type: 'status',
+      message:
+        round === 1
+          ? `Streaming from ${INTERACTIONS_FREE_MODEL} (${params.persona || 'general-analyst'})...`
+          : `Streaming follow-up tool reasoning (step ${round})...`,
+    });
+
+    const roundResult = await consumeStreamingInteraction(
+      {
+        model: INTERACTIONS_FREE_MODEL,
+        input: currentInput,
+        system_instruction: systemInstruction,
+        tools,
+        ...(currentPreviousId ? { previous_interaction_id: currentPreviousId } : {}),
+      },
+      (progress) => {
+        if (progress.type === 'delta' && progress.text) {
+          onEvent?.({ type: 'delta', text: progress.text });
+        } else if (progress.type === 'usage' && progress.usage) {
+          latestUsage = progress.usage;
+          onEvent?.({ type: 'usage', usage: progress.usage });
+        }
+      }
+    );
+
+    if (roundResult.id) {
+      lastInteractionId = roundResult.id;
+      currentPreviousId = roundResult.id;
+    }
+    if (roundResult.outputText) {
+      aggregatedOutputChunks.push(roundResult.outputText);
+    }
+
+    const roundSteps: any[] = Array.isArray(roundResult.steps) ? roundResult.steps : [];
+    allRawSteps.push(...roundSteps);
+
+    const functionCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
+
+    for (const rawStep of roundSteps) {
+      if (!rawStep || typeof rawStep !== 'object') continue;
+      if (rawStep.type === 'thought') {
+        const thoughtText = extractThoughtText(rawStep);
+        if (thoughtText) {
+          pushStep({
+            type: 'thought',
+            title: 'Reasoning Summary',
+            detail: thoughtText,
+          });
+        }
+      } else if (rawStep.type === 'function_call') {
+        const callName = String(rawStep.name || '');
+        const callId = String(rawStep.id || crypto.randomUUID());
+        const callArgs =
+          rawStep.arguments && typeof rawStep.arguments === 'object' ? rawStep.arguments : {};
+        functionCalls.push({ id: callId, name: callName, arguments: callArgs });
+        pushStep({
+          type: 'function_call',
+          title: `Tool Call: ${callName}`,
+          toolName: callName,
+          toolArgs: callArgs,
+        });
+      }
+    }
+
+    if (functionCalls.length === 0) {
+      break;
+    }
+
+    const functionResults: Array<Record<string, unknown>> = [];
+    for (const call of functionCalls) {
+      onEvent?.({
+        type: 'status',
+        message: `Executing ${call.name} inside workspace ${environmentId}...`,
+      });
+      const result = await executeSandboxToolCall(envDir, call.name, call.arguments);
+      const serialized = JSON.stringify(result.payload, null, 2);
+      pushStep({
+        type: 'function_result',
+        title: `Tool Result: ${call.name}`,
+        toolName: call.name,
+        toolResult: serialized,
+        isError: !result.ok,
+      });
+      functionResults.push({
+        type: 'function_result',
+        call_id: call.id,
+        name: call.name,
+        result: JSON.stringify(result.payload),
+        is_error: !result.ok,
+      });
+    }
+
+    currentInput = functionResults;
+  }
+
+  const outputText =
+    collectInteractionOutputText(allRawSteps, aggregatedOutputChunks.join('\n\n')) ||
+    aggregatedOutputChunks.join('\n\n').trim();
+
+  if (outputText) {
+    pushStep({
+      type: 'model_output',
+      title: 'Verified Final Response',
+      detail: outputText,
+    });
+  }
+
+  const files = await listSandboxWorkspaceFiles(envDir);
+
+  return {
+    interactionId: lastInteractionId,
+    environmentId,
+    model: INTERACTIONS_FREE_MODEL,
+    persona: params.persona || 'general-analyst',
+    outputText: outputText || 'Interaction completed cleanly.',
+    steps: timelineSteps,
+    files,
+    usage: latestUsage,
+  };
+}
+
+app.post('/api/interactions/agent', async (req: Request, res: Response) => {
+  try {
+    const result = await runAgentInteractionTurn({
+      input: typeof req.body?.input === 'string' ? req.body.input : '',
+      previousInteractionId:
+        typeof req.body?.previousInteractionId === 'string' ? req.body.previousInteractionId : undefined,
+      environmentId: typeof req.body?.environmentId === 'string' ? req.body.environmentId : undefined,
+      enableSearch: Boolean(req.body?.enableSearch),
+      material: typeof req.body?.material === 'string' ? req.body.material : undefined,
+      persona: typeof req.body?.persona === 'string' ? (req.body.persona as AgentPersonaId) : undefined,
+    });
+    return res.json(result);
+  } catch (err: any) {
+    const mapped = formatInteractionErrorMessage(err);
+    return res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/interactions/agent/stream', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendSse = (event: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+  };
+
+  try {
+    const result = await runAgentInteractionTurn(
+      {
+        input: typeof req.body?.input === 'string' ? req.body.input : '',
+        previousInteractionId:
+          typeof req.body?.previousInteractionId === 'string'
+            ? req.body.previousInteractionId
+            : undefined,
+        environmentId: typeof req.body?.environmentId === 'string' ? req.body.environmentId : undefined,
+        enableSearch: Boolean(req.body?.enableSearch),
+        material: typeof req.body?.material === 'string' ? req.body.material : undefined,
+        persona: typeof req.body?.persona === 'string' ? (req.body.persona as AgentPersonaId) : undefined,
+      },
+      (progress) => {
+        sendSse(progress);
+      }
+    );
+    sendSse({ type: 'completed', result });
+    return res.end();
+  } catch (err: any) {
+    const mapped = formatInteractionErrorMessage(err);
+    sendSse({ type: 'error', status: mapped.status, error: mapped.message });
+    return res.end();
+  }
+});
+
+app.get('/api/interactions/env/:envId/files/:filename(*)', async (req: Request, res: Response) => {
+  try {
+    const envId = sanitizeEnvironmentId(String(req.params.envId || ''));
+    const envDir = path.join(os.tmpdir(), `stoic-sandbox-${envId}`);
+    const filename = String(req.params.filename || '');
+    const resolved = resolveSandboxFilePath(envDir, filename);
+    const content = await readFile(resolved.absolutePath);
+
+    const lower = resolved.safeRelativePath.toLowerCase();
+    const contentType = lower.endsWith('.pdf')
+      ? 'application/pdf'
+      : lower.endsWith('.png')
+      ? 'image/png'
+      : lower.endsWith('.svg')
+      ? 'image/svg+xml'
+      : 'text/plain; charset=utf-8';
+
+    const download = req.query.download === '1';
+    if (download) {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${path.basename(resolved.safeRelativePath)}"`
+      );
+    }
+    res.setHeader('Content-Type', contentType);
+    return res.send(content);
+  } catch (err: any) {
+    const msg = err?.message || 'File not found';
+    if (msg.includes('traversal') || msg.includes('Absolute') || msg.includes('Hidden') || msg.includes('empty')) {
+      return res.status(400).json({ error: msg });
+    }
+    return res.status(404).json({ error: 'Workspace file not found.' });
   }
 });
 

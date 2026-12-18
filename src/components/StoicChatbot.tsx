@@ -138,7 +138,7 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
             STOIC Chat Box
           </h2>
           <p className="text-slate-300 text-sm md:text-base leading-relaxed">
-            Multi-modal medical study assistant equipped with PubMed and Europe PMC
+            Multi-modal medical study assistant equipped with peer-reviewed medical
             literature grounding, first-principles clinical explanations, and
             high-yield board exam guidance.
           </p>
@@ -159,7 +159,7 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
               </div>
               <div className="text-[10px] text-slate-400">
-                STOIC Clinical Reasoning &amp; PMC Knowledge
+                STOIC Clinical Reasoning &amp; Literature Knowledge
               </div>
             </div>
           </div>

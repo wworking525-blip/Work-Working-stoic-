@@ -577,9 +577,9 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
       }`}
     >
       {/* Top Header Bar (YouTube Style) */}
-      <div className="px-4 py-3 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between gap-3 z-10">
+      <div className="px-4 py-3 bg-[#000000] border-b border-[#262626] flex items-center justify-between gap-3 z-10">
         <div className="flex items-center gap-2.5">
-          <div className="w-6 h-6 rounded bg-rose-600 flex items-center justify-center font-bold text-xs text-white">
+          <div className="w-6 h-6 rounded bg-[#FFFFFF] flex items-center justify-center font-black text-xs text-[#000000]">
             3D
           </div>
           <div>
@@ -634,16 +634,16 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
         <div className="absolute top-4 left-4 z-20 pointer-events-none flex flex-col gap-2">
           <div className="bg-zinc-950/90 border border-zinc-700/80 rounded-xl p-3 shadow-lg max-w-xs space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400 flex items-center gap-1.5">
-                <Activity className="w-3 h-3 text-rose-500" />
+              <span className="text-[10px] font-mono uppercase tracking-widest text-[#888888] flex items-center gap-1.5">
+                <Activity className="w-3 h-3 text-[#FFFFFF]" />
                 <span>{is2DFallback ? '2D Anatomical Stage' : 'Physiological Telemetry'}</span>
               </span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className="w-2 h-2 rounded-full bg-[#FFFFFF]" />
             </div>
 
-            <div className="font-mono text-xs font-bold text-white flex items-center justify-between">
+            <div className="font-mono text-xs font-bold text-[#FFFFFF] flex items-center justify-between">
               <span>Dynamic Phase:</span>
-              <span className="text-rose-400">
+              <span className="text-[#E5E5E5]">
                 {currentScene.explosionLevel > 0.4 ? 'Exploded Layering' : 'Integrated Systole'}
               </span>
             </div>
@@ -671,7 +671,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-bold text-xs text-white">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#FFFFFF]" />
                   <span>{callout.title}</span>
                 </div>
                 {callout.value && (
@@ -685,7 +685,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
               </p>
               {callout.evidenceQuote && (
                 <div className="mt-2 pt-2 border-t border-zinc-800 flex items-center justify-between text-[10px] text-zinc-400">
-                  <span className="flex items-center gap-1 text-emerald-400 font-mono">
+                  <span className="flex items-center gap-1 text-[#FFFFFF] font-mono">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Verified Source Quote</span>
                   </span>
@@ -732,7 +732,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
                 }}
                 className={`w-full text-left p-2.5 rounded-lg border text-xs transition-all flex flex-col gap-1 ${
                   currentSceneIndex === idx
-                    ? 'border-rose-500 bg-rose-500/10 text-white font-semibold'
+                    ? 'border-[#FFFFFF] bg-[#FFFFFF]/10 text-[#FFFFFF] font-semibold'
                     : 'border-zinc-800 hover:border-zinc-700 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -759,7 +759,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
       >
         {/* Filled Progress */}
         <div
-          className="h-full bg-rose-600 transition-all duration-75 relative"
+          className="h-full bg-[#FFFFFF] transition-all duration-75 relative"
           style={{ width: `${(currentTime / totalDuration) * 100}%` }}
         >
           <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white shadow-md scale-0 group-hover:scale-100 transition-transform" />
@@ -776,13 +776,13 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
         ))}
       </div>
 
-      {/* Bottom YouTube-Style Media Toolbar */}
-      <div className="px-4 py-3 bg-zinc-950 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-4 z-10">
+      {/* Bottom Media Toolbar */}
+      <div className="px-4 py-3 bg-[#000000] border-t border-[#262626] flex flex-wrap items-center justify-between gap-4 z-10">
         {/* Play / Pause / Skip Controls */}
         <div className="flex items-center gap-3">
           <button
             onClick={togglePlay}
-            className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center font-bold shadow-lg transition-transform active:scale-95"
+            className="w-9 h-9 rounded-full bg-[#FFFFFF] hover:bg-[#E5E5E5] text-[#000000] flex items-center justify-center font-bold shadow-lg transition-transform active:scale-95"
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
           >
             {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
@@ -818,7 +818,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
         </div>
 
         {/* Center: Camera Director Mode Switcher */}
-        <div className="flex items-center gap-1 bg-zinc-900 p-1 rounded-lg border border-zinc-800 text-xs font-medium">
+        <div className="flex items-center gap-1 bg-[#121212] p-1 rounded-lg border border-[#262626] text-xs font-medium">
           <span className="text-[10px] uppercase font-mono text-zinc-500 px-2 hidden sm:inline">Camera:</span>
           {(['director', 'exploded', 'focus', 'orbit'] as CameraViewMode[]).map((mode) => (
             <button
@@ -826,7 +826,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
               onClick={() => setCameraMode(mode)}
               className={`px-2 py-1 rounded text-xs capitalize transition-colors ${
                 cameraMode === mode
-                  ? 'bg-rose-600 text-white font-bold'
+                  ? 'bg-[#FFFFFF] text-[#000000] font-bold'
                   : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
               }`}
             >
@@ -848,14 +848,14 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
             className="p-1.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
             title={muted ? 'Unmute Audio Narration' : 'Mute Audio Narration'}
           >
-            {muted ? <VolumeX className="w-4 h-4 text-zinc-500" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            {muted ? <VolumeX className="w-4 h-4 text-[#888888]" /> : <Volume2 className="w-4 h-4 text-[#FFFFFF]" />}
           </button>
 
           {/* Speed Selector */}
           <select
             value={playbackSpeed}
             onChange={(e) => setPlaybackSpeed(parseFloat(e.target.value))}
-            className="bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2 py-1 font-mono focus:outline-none focus:border-rose-500"
+            className="bg-[#121212] border border-[#262626] text-xs text-[#FFFFFF] rounded px-2 py-1 font-mono focus:outline-none focus:border-[#FFFFFF]"
           >
             <option value="0.75">0.75x</option>
             <option value="1.0">1.0x Normal</option>
@@ -867,14 +867,14 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
           {/* Video Capture & Download */}
           <button
             onClick={handleToggleRecord}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold transition-colors ${
               isRecording
-                ? 'bg-rose-600 text-white animate-pulse'
-                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                ? 'bg-[#FFFFFF] text-[#000000] animate-pulse'
+                : 'bg-[#121212] border border-[#262626] hover:border-[#FFFFFF] text-[#FFFFFF]'
             }`}
             title={isRecording ? 'Stop Recording' : 'Record Video Clip (WebM/MP4)'}
           >
-            <Film className="w-3.5 h-3.5 text-rose-400" />
+            <Film className="w-3.5 h-3.5" />
             <span>{isRecording ? 'Rec...' : 'Record'}</span>
           </button>
 
@@ -882,7 +882,7 @@ export const VisualVideoPlayer: React.FC<VisualVideoPlayerProps> = ({
             <a
               href={downloadUrl}
               download={`${storyboard.videoTitle.replace(/\s+/g, '_')}_masterclass.webm`}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#FFFFFF] hover:bg-[#E5E5E5] text-[#000000] text-xs font-bold transition-colors"
               title="Download Recorded Video"
             >
               <Download className="w-3.5 h-3.5" />

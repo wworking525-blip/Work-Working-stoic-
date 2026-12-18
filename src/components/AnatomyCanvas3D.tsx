@@ -18,6 +18,7 @@ import {
   isTranslucentSheathMaterialOrMesh,
   lookupZAnatomyMetadata,
 } from '../utils/zAnatomyCatalog';
+import { computeBodyMorphTransform } from '../utils/femaleAnatomyRepo';
 import {
   RotateCw,
   Crosshair,
@@ -155,48 +156,49 @@ const WIREFRAME_LAYER_COLORS: Record<AnatomicalLayerKey, number> = {
 
 
 
+interface BaseMeshTransform {
+  px: number;
+  py: number;
+  pz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  rz: number;
+}
+
 /**
- * Builds an anatomically positioned 3D Female Reproductive Pelvic Assembly
- * calibrated to Z-Anatomy's pelvis coordinates (Sacrum at y=0.927, Bladder at y=0.858, z=-0.004).
+ * Fallback procedural Female Reproductive Pelvic Assembly used only if /models/female-reproductive.glb fails to load.
  */
-function buildFemaleReproductiveAssembly(): {
+function buildFallbackFemaleReproductiveAssembly(): {
   group: THREE.Group;
   meshes: THREE.Mesh[];
 } {
   const group = new THREE.Group();
-  group.name = 'femaleReproductiveAssembly';
+  group.name = 'femaleReproductiveFallbackAssembly';
   const meshes: THREE.Mesh[] = [];
 
   const uterineMat = new THREE.MeshStandardMaterial({
     name: 'FemaleUterineMyometrium',
-    color: 0xe11d48,
-    roughness: 0.38,
-    metalness: 0.06,
+    color: 0xdc958d,
+    roughness: 0.4,
+    metalness: 0.05,
     side: THREE.DoubleSide,
   });
   const tubeMat = new THREE.MeshStandardMaterial({
     name: 'FemaleUterineTube',
-    color: 0xf472b6,
-    roughness: 0.42,
-    metalness: 0.05,
+    color: 0xe3b56f,
+    roughness: 0.44,
+    metalness: 0.04,
     side: THREE.DoubleSide,
   });
   const ovaryMat = new THREE.MeshStandardMaterial({
     name: 'FemaleOvarianCortex',
-    color: 0xfbbf24,
-    roughness: 0.44,
+    color: 0x9a7fb8,
+    roughness: 0.46,
     metalness: 0.05,
     side: THREE.DoubleSide,
   });
-  const ligamentMat = new THREE.MeshStandardMaterial({
-    name: 'FemaleOvarianLigament',
-    color: 0xfbcfe8,
-    roughness: 0.52,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
-  });
 
-  // 1. Pear-shaped Uterus (body + fundus) calibrated to true pelvic cavity posterosuperior to bladder
   const uterusProfile = [
     new THREE.Vector2(0.0, -0.026),
     new THREE.Vector2(0.014, -0.024),
@@ -209,24 +211,22 @@ function buildFemaleReproductiveAssembly(): {
   const uterusGeom = new THREE.LatheGeometry(uterusProfile, 24);
   uterusGeom.scale(1.08, 1.02, 0.72);
   const uterusMesh = new THREE.Mesh(uterusGeom, uterineMat.clone());
-  uterusMesh.name = 'Uterus';
+  uterusMesh.name = 'body';
   uterusMesh.position.set(0, 0.892, -0.016);
-  uterusMesh.rotation.x = 0.56; // Anteverted over urinary bladder
-  uterusMesh.userData = { zaName: 'Uterus', isFemaleSpecific: true };
+  uterusMesh.rotation.x = 0.56;
+  uterusMesh.userData = { zaName: 'body', isFemaleSpecific: true };
   group.add(uterusMesh);
   meshes.push(uterusMesh);
 
-  // 2. Cervix of uterus
   const cervixGeom = new THREE.CylinderGeometry(0.013, 0.015, 0.026, 20);
   const cervixMesh = new THREE.Mesh(cervixGeom, uterineMat.clone());
-  cervixMesh.name = 'Cervix of uterus';
+  cervixMesh.name = 'cervix';
   cervixMesh.position.set(0, 0.858, -0.026);
   cervixMesh.rotation.x = 0.25;
-  cervixMesh.userData = { zaName: 'Cervix of uterus', isFemaleSpecific: true };
+  cervixMesh.userData = { zaName: 'cervix', isFemaleSpecific: true };
   group.add(cervixMesh);
   meshes.push(cervixMesh);
 
-  // 3. Vagina (tucked anatomically within true pelvic outlet between bladder and rectum)
   const vaginaCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0.852, -0.028),
     new THREE.Vector3(0, 0.832, -0.023),
@@ -235,59 +235,109 @@ function buildFemaleReproductiveAssembly(): {
   const vaginaGeom = new THREE.TubeGeometry(vaginaCurve, 16, 0.013, 16, false);
   vaginaGeom.scale(1.2, 1.0, 0.76);
   const vaginaMesh = new THREE.Mesh(vaginaGeom, tubeMat.clone());
-  vaginaMesh.name = 'Vagina';
-  vaginaMesh.userData = { zaName: 'Vagina', isFemaleSpecific: true };
+  vaginaMesh.name = 'vagina';
+  vaginaMesh.userData = { zaName: 'vagina', isFemaleSpecific: true };
   group.add(vaginaMesh);
   meshes.push(vaginaMesh);
 
-  // 4. Bilateral Fallopian tubes, Ovaries & Ovarian ligaments
+  const ovaryGeomL = new THREE.SphereGeometry(0.015, 20, 16);
+  ovaryGeomL.scale(0.85, 1.15, 0.7);
+  const ovaryL = new THREE.Mesh(ovaryGeomL, ovaryMat.clone());
+  ovaryL.name = 'left-ovary';
+  ovaryL.position.set(0.062, 0.884, -0.026);
+  ovaryL.userData = { zaName: 'left-ovary', isFemaleSpecific: true };
+  group.add(ovaryL);
+  meshes.push(ovaryL);
+
+  const ovaryR = new THREE.Mesh(ovaryGeomL.clone(), ovaryMat.clone());
+  ovaryR.name = 'right-ovary';
+  ovaryR.position.set(-0.062, 0.884, -0.026);
+  ovaryR.userData = { zaName: 'right-ovary', isFemaleSpecific: true };
+  group.add(ovaryR);
+  meshes.push(ovaryR);
+
+  uterineMat.dispose();
+  tubeMat.dispose();
+  ovaryMat.dispose();
+
+  return { group, meshes };
+}
+
+/**
+ * Builds bilateral anterior thoracic Mammary Gland anatomical context (2nd–6th ribs over pectoralis fascia)
+ * including parenchymal stroma, axillary tail of Spence, and areolar papilla landmark.
+ */
+function buildFemaleMammaryAssembly(): {
+  group: THREE.Group;
+  meshes: THREE.Mesh[];
+} {
+  const group = new THREE.Group();
+  group.name = 'femaleMammaryAssembly';
+  const meshes: THREE.Mesh[] = [];
+
+  const stromaMat = new THREE.MeshStandardMaterial({
+    name: 'FemaleMammaryStroma',
+    color: 0xeeb4a3,
+    roughness: 0.42,
+    metalness: 0.04,
+    side: THREE.FrontSide,
+  });
+  const areolaMat = new THREE.MeshStandardMaterial({
+    name: 'FemaleAreolarComplex',
+    color: 0xc97b74,
+    roughness: 0.56,
+    metalness: 0.02,
+    side: THREE.FrontSide,
+  });
+
   const sides: { suffix: '.l' | '.r'; sign: 1 | -1 }[] = [
     { suffix: '.l', sign: 1 },
     { suffix: '.r', sign: -1 },
   ];
 
   for (const { suffix, sign } of sides) {
-    const tubeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(sign * 0.022, 0.896, -0.005),
-      new THREE.Vector3(sign * 0.044, 0.903, -0.012),
-      new THREE.Vector3(sign * 0.064, 0.898, -0.022),
-      new THREE.Vector3(sign * 0.072, 0.884, -0.028),
-      new THREE.Vector3(sign * 0.064, 0.876, -0.03),
-    ]);
-    const fallopianGeom = new THREE.TubeGeometry(tubeCurve, 20, 0.0042, 12, false);
-    const fallopianMesh = new THREE.Mesh(fallopianGeom, tubeMat.clone());
-    fallopianMesh.name = `Fallopian tube${suffix}`;
-    fallopianMesh.userData = { zaName: `Fallopian tube${suffix}`, isFemaleSpecific: true };
-    group.add(fallopianMesh);
-    meshes.push(fallopianMesh);
+    const zaName = `Mammary gland${suffix}`;
 
-    const ovaryGeom = new THREE.SphereGeometry(0.015, 20, 16);
-    ovaryGeom.scale(0.85, 1.15, 0.7);
-    const ovaryMesh = new THREE.Mesh(ovaryGeom, ovaryMat.clone());
-    ovaryMesh.name = `Ovary${suffix}`;
-    ovaryMesh.position.set(sign * 0.062, 0.884, -0.026);
-    ovaryMesh.rotation.z = sign * 0.25;
-    ovaryMesh.userData = { zaName: `Ovary${suffix}`, isFemaleSpecific: true };
-    group.add(ovaryMesh);
-    meshes.push(ovaryMesh);
+    // 1. Primary parenchymal mammary mound over 2nd–6th ribs & pectoralis major
+    const moundGeom = new THREE.SphereGeometry(0.056, 28, 22);
+    moundGeom.scale(0.96, 1.05, 0.68);
+    moundGeom.computeVertexNormals();
+    const moundMesh = new THREE.Mesh(moundGeom, stromaMat.clone());
+    moundMesh.name = zaName;
+    moundMesh.position.set(sign * 0.094, 1.268, 0.123);
+    moundMesh.rotation.y = sign * 0.12;
+    moundMesh.rotation.x = 0.12;
+    moundMesh.userData = { zaName, isFemaleSpecific: true, isMammary: true };
+    group.add(moundMesh);
+    meshes.push(moundMesh);
 
-    const ligCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(sign * 0.022, 0.888, -0.009),
-      new THREE.Vector3(sign * 0.042, 0.886, -0.018),
-      new THREE.Vector3(sign * 0.056, 0.884, -0.024),
-    ]);
-    const ligGeom = new THREE.TubeGeometry(ligCurve, 10, 0.0024, 8, false);
-    const ligMesh = new THREE.Mesh(ligGeom, ligamentMat.clone());
-    ligMesh.name = `Ovarian ligament${suffix}`;
-    ligMesh.userData = { zaName: `Ovarian ligament${suffix}`, isFemaleSpecific: true };
-    group.add(ligMesh);
-    meshes.push(ligMesh);
+    // 2. Superolateral axillary tail of Spence tapering smoothly toward the anterior axillary fold
+    const tailGeom = new THREE.SphereGeometry(0.032, 20, 14);
+    tailGeom.scale(0.54, 1.38, 0.44);
+    tailGeom.computeVertexNormals();
+    const tailMesh = new THREE.Mesh(tailGeom, stromaMat.clone());
+    tailMesh.name = `${zaName}_tail`;
+    tailMesh.position.set(sign * 0.129, 1.318, 0.106);
+    tailMesh.rotation.set(0.24, sign * 0.28, -sign * 0.56);
+    tailMesh.userData = { zaName, isFemaleSpecific: true, isMammary: true };
+    group.add(tailMesh);
+    meshes.push(tailMesh);
+
+    // 3. Areolar-papilla cutaneous landmark (T4 dermatome reference)
+    const areolaGeom = new THREE.SphereGeometry(0.015, 20, 14);
+    areolaGeom.scale(1.0, 1.0, 0.34);
+    areolaGeom.computeVertexNormals();
+    const areolaMesh = new THREE.Mesh(areolaGeom, areolaMat.clone());
+    areolaMesh.name = `${zaName}_areola`;
+    areolaMesh.position.set(sign * 0.1, 1.262, 0.162);
+    areolaMesh.rotation.y = sign * 0.12;
+    areolaMesh.userData = { zaName, isFemaleSpecific: true, isMammary: true };
+    group.add(areolaMesh);
+    meshes.push(areolaMesh);
   }
 
-  uterineMat.dispose();
-  tubeMat.dispose();
-  ovaryMat.dispose();
-  ligamentMat.dispose();
+  stromaMat.dispose();
+  areolaMat.dispose();
 
   return { group, meshes };
 }
@@ -321,6 +371,9 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
 
     const masterGroupRef = useRef<THREE.Group | null>(null);
     const femaleGroupRef = useRef<THREE.Group | null>(null);
+    const femaleMammaryGroupRef = useRef<THREE.Group | null>(null);
+    const femaleHraLoadedRef = useRef<boolean>(false);
+    const [femaleHraReady, setFemaleHraReady] = useState(false);
     const layerGroupsRef = useRef<Map<AnatomicalLayerKey, THREE.Group>>(new Map());
     const bodyCenterRef = useRef<THREE.Vector3>(DEFAULT_BODY_CENTER.clone());
     const bodyDistRef = useRef<number>(DEFAULT_CAMERA_DIST);
@@ -333,6 +386,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     // Meshes & pooled fast-path caches
     const meshesRef = useRef<THREE.Mesh[]>([]);
     const meshInitialMaterialsRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
+    const meshBaseTransformsRef = useRef<Map<THREE.Mesh, BaseMeshTransform>>(new Map());
     const explodeCacheRef = useRef<ExplodeCacheEntry[]>([]);
     const explodeRafRef = useRef<number | null>(null);
     const pendingExplodeRef = useRef<number>(explodedProgress);
@@ -568,11 +622,21 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           position: [0, 0, 0],
           scale: [1, 1, 1],
           explosionDir: [0, 0, 0],
-          mechanicalRole: `${meta.system.toUpperCase()} anatomical structure (${layerId} layer).`,
+          mechanicalRole: meta.mechanicalRole,
           description: meta.description,
+          attachments: meta.attachments,
+          innervation: meta.innervation,
+          bloodSupply: meta.bloodSupply,
+          commonPathology: meta.commonPathology,
           highYieldFact: meta.highYieldFact,
           wikipediaUrl: meta.wikipediaUrl,
           isOfficialTA: meta.isOfficialTA,
+          feneisCode: meta.feneisCode,
+          uberonId: meta.uberonId,
+          fmaId: meta.fmaId,
+          sections: meta.sections,
+          relatedStructures: meta.relatedStructures,
+          githubSources: meta.githubSources,
         };
       },
       []
@@ -583,7 +647,9 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         mesh.parent &&
         mesh.parent.name &&
         !mesh.parent.name.startsWith('layer_') &&
-        mesh.parent.name !== 'femaleReproductiveAssembly'
+        mesh.parent.name !== 'femaleReproductiveAssembly' &&
+        mesh.parent.name !== 'femaleReproductiveFallbackAssembly' &&
+        mesh.parent.name !== 'femaleMammaryAssembly'
           ? mesh.parent.name
           : '';
       return (
@@ -693,19 +759,29 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         } else {
           if (onIsolatePart) onIsolatePart(null);
           const isFemaleStruct = isFemaleSpecificAnatomyName(canonicalName);
+          const isMammary = /mammary|breast|areola/i.test(canonicalName);
+          if (isMammary && femaleMammaryGroupRef.current) {
+            femaleMammaryGroupRef.current.visible = true;
+            for (const m of meshesRef.current) {
+              if (m.userData.isMammary) m.visible = true;
+            }
+          }
           const targetObj =
-            isFemaleStruct && femaleGroupRef.current
-              ? femaleGroupRef.current
-              : matchingMeshes.length > 1 &&
-                  fallbackMesh.parent &&
-                  !fallbackMesh.parent.name.startsWith('layer_') &&
-                  fallbackMesh.parent.name !== 'femaleReproductiveAssembly'
-                ? fallbackMesh.parent
-                : fallbackMesh;
+            isMammary && femaleMammaryGroupRef.current
+              ? fallbackMesh
+              : isFemaleStruct && femaleGroupRef.current && /^(uterus|female pelvis|reproductive)$/i.test(rawName.trim())
+                ? femaleGroupRef.current
+                : matchingMeshes.length > 1 &&
+                    fallbackMesh.parent &&
+                    !fallbackMesh.parent.name.startsWith('layer_') &&
+                    fallbackMesh.parent.name !== 'femaleReproductiveAssembly' &&
+                    fallbackMesh.parent.name !== 'femaleMammaryAssembly'
+                  ? fallbackMesh.parent
+                  : fallbackMesh;
           frameObject(
             targetObj,
-            isFemaleStruct ? 'pelvis-oblique' : 'front',
-            isFemaleStruct ? 0.38 : 0.34
+            isFemaleStruct && !isMammary ? 'pelvis-oblique' : 'front',
+            isMammary ? 0.54 : isFemaleStruct ? 0.38 : 0.34
           );
         }
         return true;
@@ -858,7 +934,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         pelvicGhostMatRef.current = new THREE.MeshLambertMaterial({
           color: 0xe2a898,
           transparent: true,
-          opacity: 0.16,
+          opacity: 0.1,
           depthWrite: false,
           side: THREE.FrontSide,
         });
@@ -868,39 +944,49 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         masterGroupRef.current = masterGroup;
         scene.add(masterGroup);
 
-        // Build Female Reproductive Pelvic Assembly immediately
-        const { group: femaleGroup, meshes: femaleMeshes } = buildFemaleReproductiveAssembly();
-        femaleGroup.visible = reproductiveModeRef.current === 'female';
-        femaleGroupRef.current = femaleGroup;
-        masterGroup.add(femaleGroup);
+        // 1. Bilateral Anterior Mammary Gland Assembly (female chest fascia context)
+        const { group: mammaryGroup, meshes: mammaryMeshes } = buildFemaleMammaryAssembly();
+        mammaryGroup.visible = reproductiveModeRef.current === 'female';
+        femaleMammaryGroupRef.current = mammaryGroup;
+        masterGroup.add(mammaryGroup);
 
-        for (const fm of femaleMeshes) {
-          fm.userData = {
-            ...fm.userData,
+        for (const mm of mammaryMeshes) {
+          mm.userData = {
+            ...mm.userData,
             layer: 'organs' as AnatomicalLayerKey,
             isSheath: false,
             isFemaleSpecific: true,
+            isMammary: true,
           };
-          meshesRef.current.push(fm);
-          meshInitialMaterialsRef.current.set(fm, fm.material);
-          const fVec = computeExplodeVector(
-            fm.position.x,
-            fm.position.y,
-            fm.position.z || 0.05,
-            'organs',
-            fm.name
-          );
+          meshesRef.current.push(mm);
+          meshInitialMaterialsRef.current.set(mm, mm.material);
+          meshBaseTransformsRef.current.set(mm, {
+            px: mm.position.x,
+            py: mm.position.y,
+            pz: mm.position.z,
+            sx: mm.scale.x,
+            sy: mm.scale.y,
+            sz: mm.scale.z,
+            rz: mm.rotation.z,
+          });
           explodeCacheRef.current.push({
-            mesh: fm,
-            ox: fm.position.x,
-            oy: fm.position.y,
-            oz: fm.position.z,
-            dx: fVec.dx,
-            dy: fVec.dy,
-            dz: Math.max(fVec.dz, 0.72),
+            mesh: mm,
+            ox: mm.position.x,
+            oy: mm.position.y,
+            oz: mm.position.z,
+            dx: (mm.position.x >= 0 ? 1 : -1) * 0.18,
+            dy: 0.05,
+            dz: 0.72,
             lastFactor: 0,
           });
         }
+
+        // 2. Female Pelvic / Reproductive Container (populated with HuBMAP Visible Human Female GLB)
+        const femaleGroup = new THREE.Group();
+        femaleGroup.name = 'femaleReproductiveAssembly';
+        femaleGroup.visible = reproductiveModeRef.current === 'female';
+        femaleGroupRef.current = femaleGroup;
+        masterGroup.add(femaleGroup);
 
         let renderBusy = false;
         let renderDirty = false;
@@ -1200,6 +1286,35 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                   localDz = tmpLocalTarget.z - tmpLocalOrigin.z;
                 }
 
+                meshBaseTransformsRef.current.set(mesh, {
+                  px: mesh.position.x,
+                  py: mesh.position.y,
+                  pz: mesh.position.z,
+                  sx: mesh.scale.x,
+                  sy: mesh.scale.y,
+                  sz: mesh.scale.z,
+                  rz: mesh.rotation.z,
+                });
+
+                const morph = computeBodyMorphTransform(
+                  zaName || mesh.name,
+                  layerConfig.id,
+                  reproductiveModeRef.current
+                );
+                mesh.position.set(
+                  mesh.position.x + morph.offset[0],
+                  mesh.position.y + morph.offset[1],
+                  mesh.position.z + morph.offset[2]
+                );
+                mesh.scale.set(
+                  mesh.scale.x * morph.scale[0],
+                  mesh.scale.y * morph.scale[1],
+                  mesh.scale.z * morph.scale[2]
+                );
+                if (morph.rotZ) {
+                  mesh.rotation.z += morph.rotZ;
+                }
+
                 explodeCacheRef.current.push({
                   mesh,
                   ox: mesh.position.x,
@@ -1266,6 +1381,126 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           );
         };
 
+        // Load HuBMAP Visible Human Female Reproductive GLB calibrated into Z-Anatomy pelvic cavity
+        gltfLoader.load(
+          '/models/female-reproductive.glb',
+          (gltf) => {
+            if (disposed || !femaleGroupRef.current) return;
+            const hraRoot = gltf.scene;
+            hraRoot.name = 'hubmapFemaleReproductiveRoot';
+            // Calibrate normalized ~2.5m HuBMAP asset to meters (~7.5cm adult uterus) inside Z-Anatomy true pelvis
+            hraRoot.scale.setScalar(0.052);
+            hraRoot.position.set(0, 0.875, -0.025);
+            hraRoot.updateMatrixWorld(true);
+
+            const tmpWorld = new THREE.Vector3();
+            hraRoot.traverse((child) => {
+              if (!(child as THREE.Mesh).isMesh) return;
+              const mesh = child as THREE.Mesh;
+              const nodeName = mesh.name || mesh.parent?.name || 'Uterus';
+              const isSoftSheet = nodeName === 'broad-ligament' || nodeName === 'bladder';
+              const isVessel = nodeName === 'uterine-arteries' || nodeName === 'uterine-veins';
+
+              if (mesh.material) {
+                if (Array.isArray(mesh.material)) {
+                  mesh.material = mesh.material.map((m) => m.clone());
+                } else {
+                  mesh.material = mesh.material.clone();
+                }
+              }
+
+              const firstMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+              const std = firstMat as THREE.MeshStandardMaterial | undefined;
+              if (std && std.isMeshStandardMaterial) {
+                std.side = THREE.DoubleSide;
+                if (nodeName === 'broad-ligament') {
+                  std.transparent = true;
+                  std.opacity = 0.24;
+                  std.depthWrite = false;
+                } else if (nodeName === 'bladder') {
+                  std.transparent = true;
+                  std.opacity = 0.42;
+                  std.depthWrite = false;
+                }
+              }
+
+              if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+              if (mesh.geometry.boundingBox) {
+                mesh.geometry.boundingBox.getCenter(tmpWorld);
+                tmpWorld.applyMatrix4(mesh.matrixWorld);
+              } else {
+                mesh.getWorldPosition(tmpWorld);
+              }
+
+              mesh.userData = {
+                ...mesh.userData,
+                zaName: nodeName,
+                layer: 'organs' as AnatomicalLayerKey,
+                isSheath: false,
+                isFemaleSpecific: true,
+                isFemalePelvicOverlay: isSoftSheet,
+                isFemaleVessel: isVessel,
+                baseOpacity: std?.opacity ?? 1,
+                baseTransparent: Boolean(std?.transparent),
+              };
+              mesh.visible = reproductiveModeRef.current === 'female';
+
+              meshesRef.current.push(mesh);
+              meshInitialMaterialsRef.current.set(mesh, mesh.material);
+              meshBaseTransformsRef.current.set(mesh, {
+                px: mesh.position.x,
+                py: mesh.position.y,
+                pz: mesh.position.z,
+                sx: mesh.scale.x,
+                sy: mesh.scale.y,
+                sz: mesh.scale.z,
+                rz: mesh.rotation.z,
+              });
+
+              // In local hraRoot scaled coordinates (1/0.052 = ~19.2x for 1m shift)
+              const fVec = computeExplodeVector(
+                tmpWorld.x,
+                tmpWorld.y,
+                tmpWorld.z || 0.02,
+                'organs',
+                nodeName
+              );
+              explodeCacheRef.current.push({
+                mesh,
+                ox: mesh.position.x,
+                oy: mesh.position.y,
+                oz: mesh.position.z,
+                dx: (fVec.dx / 0.052) * 0.45,
+                dy: (fVec.dy / 0.052) * 0.45,
+                dz: (Math.max(fVec.dz, 0.55) / 0.052) * 0.45,
+                lastFactor: 0,
+              });
+            });
+
+            femaleGroupRef.current.add(hraRoot);
+            femaleHraLoadedRef.current = true;
+            setFemaleHraReady(true);
+            requestRender();
+          },
+          undefined,
+          () => {
+            if (disposed || !femaleGroupRef.current) return;
+            const { group: fallback, meshes: fbMeshes } = buildFallbackFemaleReproductiveAssembly();
+            femaleGroupRef.current.add(fallback);
+            for (const fm of fbMeshes) {
+              fm.userData = {
+                ...fm.userData,
+                layer: 'organs' as AnatomicalLayerKey,
+                isSheath: false,
+                isFemaleSpecific: true,
+              };
+              meshesRef.current.push(fm);
+              meshInitialMaterialsRef.current.set(fm, fm.material);
+            }
+            requestRender();
+          }
+        );
+
         // Load visible layers first; defer off-by-default layers (lymphatic/joints) to reduce initial contention
         const primaryLayers = LAYER_CONFIGS.filter((l) => l.id !== 'lymphatic' && l.id !== 'joints');
         const deferredLayers = LAYER_CONFIGS.filter((l) => l.id === 'lymphatic' || l.id === 'joints');
@@ -1310,6 +1545,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           meshesRef.current = [];
           explodeCacheRef.current = [];
           meshInitialMaterialsRef.current.clear();
+          meshBaseTransformsRef.current.clear();
           layerGroupsRef.current.clear();
 
           dracoLoader?.dispose();
@@ -1342,11 +1578,17 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       setExplodedLevel(explodedProgress);
     }, [explodedProgress, setExplodedLevel]);
 
-    // Fast Layer visibility, reproductive sex toggle, isolation, selection highlight & zero-recompile render mode swap
+    // Fast Layer visibility, biological sex dimorphism, isolation, selection highlight & zero-recompile render mode swap
     useEffect(() => {
       if (femaleGroupRef.current) {
         femaleGroupRef.current.visible =
-          reproductiveMode === 'female' && (activeLayers.organs || Boolean(isolatedPartId));
+          reproductiveMode === 'female' &&
+          (activeLayers.organs || activeLayers.circulatory || Boolean(isolatedPartId));
+      }
+      if (femaleMammaryGroupRef.current) {
+        femaleMammaryGroupRef.current.visible =
+          reproductiveMode === 'female' &&
+          (activeLayers.organs || activeLayers.muscles || Boolean(isolatedPartId));
       }
 
       let targetIsolatedMesh: THREE.Mesh | null = null;
@@ -1383,8 +1625,15 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       const revealFemalePelvis = Boolean(
         reproductiveMode === 'female' &&
           selectedPart &&
-          isFemaleSpecificAnatomyName(selectedPart.id)
+          isFemaleSpecificAnatomyName(selectedPart.id) &&
+          !/mammary|breast|areola/i.test(selectedPart.id)
       );
+
+      // Update morphological sexual dimorphism transforms and sync explode origin bases cleanly
+      const explodeByMesh = new Map<THREE.Mesh, ExplodeCacheEntry>();
+      for (const ec of explodeCacheRef.current) {
+        explodeByMesh.set(ec.mesh, ec);
+      }
 
       for (let i = 0; i < meshesRef.current.length; i += 1) {
         const mesh = meshesRef.current[i];
@@ -1393,7 +1642,41 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         const isSheath = Boolean(mesh.userData.isSheath);
         const isMaleSpecific = Boolean(mesh.userData.isMaleSpecific);
         const isFemaleSpecific = Boolean(mesh.userData.isFemaleSpecific);
+        const isMammary = Boolean(mesh.userData.isMammary);
+        const isFemalePelvicOverlay = Boolean(mesh.userData.isFemalePelvicOverlay);
+        const isFemaleVessel = Boolean(mesh.userData.isFemaleVessel);
         const structureName = getMeshStructureName(mesh);
+
+        // Apply sex-based anatomical proportions to Z-Anatomy structural meshes
+        if (!isFemaleSpecific) {
+          const baseT = meshBaseTransformsRef.current.get(mesh);
+          if (baseT) {
+            const morph = computeBodyMorphTransform(structureName, layerId, reproductiveMode);
+            const nx = baseT.px + morph.offset[0];
+            const ny = baseT.py + morph.offset[1];
+            const nz = baseT.pz + morph.offset[2];
+            mesh.scale.set(
+              baseT.sx * morph.scale[0],
+              baseT.sy * morph.scale[1],
+              baseT.sz * morph.scale[2]
+            );
+            mesh.rotation.z = baseT.rz + (morph.rotZ || 0);
+            const exp = explodeByMesh.get(mesh);
+            if (exp) {
+              exp.ox = nx;
+              exp.oy = ny;
+              exp.oz = nz;
+              if (pendingExplodeRef.current <= 0.001) {
+                mesh.position.set(nx, ny, nz);
+                exp.lastFactor = 0;
+              } else {
+                exp.lastFactor = -1;
+              }
+            } else {
+              mesh.position.set(nx, ny, nz);
+            }
+          }
+        }
 
         const isSelected = Boolean(
           selectedPart &&
@@ -1402,14 +1685,42 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               cleanZAnatomyName(structureName) === selectedPart.name)
         );
 
+        const isDuplicateMaleBladder =
+          reproductiveMode === 'female' &&
+          femaleHraLoadedRef.current &&
+          !isFemaleSpecific &&
+          /^urinary bladder$/i.test(structureName.trim());
+
+        const isAnteriorAbdominalWall =
+          revealFemalePelvis &&
+          (layerId === 'muscles' || layerId === 'joints' || layerId === 'organs') &&
+          !isFemaleSpecific &&
+          !isSelected &&
+          /\b(rectus abdominis|linea alba|pyramidalis|external abdominal oblique|internal abdominal oblique|transversus abdominis|inguinal|pectineus|sartorius)\b/i.test(
+            structureName
+          );
+
         // Sex-specific filtering
-        if (reproductiveMode === 'female' && isMaleSpecific && !isSelected) {
+        if (
+          (reproductiveMode === 'female' && isMaleSpecific && !isSelected) ||
+          isDuplicateMaleBladder ||
+          isAnteriorAbdominalWall
+        ) {
           mesh.visible = false;
         } else if (reproductiveMode === 'male' && isFemaleSpecific && !isSelected) {
           mesh.visible = false;
         } else if (isolatedPartId && targetIsolatedMesh) {
           const isoTargetName = getMeshStructureName(targetIsolatedMesh);
           mesh.visible = mesh === targetIsolatedMesh || structureName === isoTargetName;
+        } else if (isMammary) {
+          mesh.visible =
+            reproductiveMode === 'female' &&
+            (activeLayers.muscles || activeLayers.organs) &&
+            !revealFemalePelvis;
+        } else if (isFemaleSpecific) {
+          mesh.visible =
+            reproductiveMode === 'female' &&
+            (activeLayers.organs || (isFemaleVessel && activeLayers.circulatory) || isSelected);
         } else if (!layerActive) {
           mesh.visible = false;
         } else if (isSheath && (!showFascia || isXRay || isWire) && !isSelected) {
@@ -1442,11 +1753,16 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           continue;
         }
 
-        // Translucent pelvic viscera context when inspecting Female Reproductive structures
+        // Translucent pelvic viscera & deep pelvic musculature context when inspecting internal Female Reproductive structures
+        const isAbdominoPelvicMuscle =
+          layerId === 'muscles' &&
+          /\b(psoas|iliacus|iliopsoas|levator ani|coccygeus|obturator|piriformis|perine|sphincter|pubococcygeus|iliococcygeus)\b/i.test(
+            structureName
+          );
         if (
           revealFemalePelvis &&
-          layerId === 'organs' &&
-          Boolean(mesh.userData.isAbdominopelvic) &&
+          ((layerId === 'organs' && Boolean(mesh.userData.isAbdominopelvic)) ||
+            isAbdominoPelvicMuscle) &&
           !isFemaleSpecific &&
           !isSelected &&
           pelvicGhostMatRef.current
@@ -1468,9 +1784,21 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           if (isSelected) {
             stdMat.emissive.setHex(0x38bdf8);
             stdMat.emissiveIntensity = 0.85;
-          } else if (stdMat.emissiveIntensity !== 0) {
-            stdMat.emissive.setHex(0x000000);
-            stdMat.emissiveIntensity = 0;
+            if (isFemalePelvicOverlay) {
+              stdMat.transparent = false;
+              stdMat.opacity = 1;
+              stdMat.depthWrite = true;
+            }
+          } else {
+            if (stdMat.emissiveIntensity !== 0) {
+              stdMat.emissive.setHex(0x000000);
+              stdMat.emissiveIntensity = 0;
+            }
+            if (isFemalePelvicOverlay) {
+              stdMat.transparent = true;
+              stdMat.opacity = (mesh.userData.baseOpacity as number) || 0.28;
+              stdMat.depthWrite = false;
+            }
           }
           if (isSheath && !isSelected) {
             stdMat.transparent = true;
@@ -1498,6 +1826,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       activeLayers,
       showFascia,
       reproductiveMode,
+      femaleHraReady,
       selectedPart,
       isolatedPartId,
       renderMode,
@@ -1510,8 +1839,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
 
     const fallbackStructures =
       reproductiveMode === 'female'
-        ? ['Uterus', 'Cervix of uterus', 'Ovary.l', 'Fallopian tube.l', 'Heart', 'Femur.l']
-        : ['Prostate', 'Heart', 'Brain', 'Stomach', 'Femur.l', 'Cranium'];
+        ? ['Uterus', 'Cervix of uterus', 'Ovary.l', 'Fallopian tube.l', 'Left ventricle', 'Femur.l']
+        : ['Prostate', 'Left ventricle', 'Precentral gyrus.l', 'Stomach', 'Femur.l', 'Frontal bone'];
 
     return (
       <div
@@ -1533,7 +1862,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                 ? '2D Interactive Fallback'
                 : loadedLayersCount < LAYER_CONFIGS.length
                   ? `Loading ${loadedLayersCount}/${LAYER_CONFIGS.length}`
-                  : `3D Atlas • ${reproductiveMode === 'female' ? '♀ Female' : '♂ Male'} Pelvis`}
+                  : `3D Atlas • ${reproductiveMode === 'female' ? '♀ Female' : '♂ Male'} Body`}
             </span>
           </div>
         </div>

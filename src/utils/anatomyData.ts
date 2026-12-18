@@ -19,10 +19,18 @@ export interface AnatomyPartDef {
   description: string;
   innervation?: string;
   bloodSupply?: string;
+  attachments?: string;
   commonPathology?: string;
   highYieldFact: string;
+  clinicalPearls?: string[];
   wikipediaUrl?: string;
   isOfficialTA?: boolean;
+  feneisCode?: string;
+  uberonId?: string;
+  fmaId?: string;
+  relatedStructures?: Array<{ rawName: string; displayName: string; relation: string }>;
+  sections?: Array<{ heading: string; content: string }>;
+  githubSources?: string[];
 }
 
 export interface AnatomySystem {

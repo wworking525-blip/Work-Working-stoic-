@@ -19,6 +19,16 @@ import {
   filterRegionsByQuery,
 } from '../utils/muscularAtlasData';
 import {
+  AnatomySectionEntry,
+  GITHUB_ANATOMY_REPOS,
+  matchClinicalOntology,
+} from '../utils/anatomyGitHubRepo';
+import {
+  BodySexMode,
+  computeMuscularAtlasSexScale,
+  FEMALE_MUSCLE_BIOMECHANICS_NOTES,
+} from '../utils/femaleAnatomyRepo';
+import {
   BookOpen,
   Crosshair,
   Dumbbell,
@@ -83,6 +93,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
   const [retryToken, setRetryToken] = useState<number>(0);
 
   // Interactive Atlas State
+  const [sexMode, setSexMode] = useState<BodySexMode>('male');
   const [framing, setFraming] = useState<BodyAreaFraming>('full');
   const [showFibres, setShowFibres] = useState<boolean>(true);
   const [showLabels, setShowLabels] = useState<boolean>(false);
@@ -103,6 +114,22 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
   const [exerciseRole, setExerciseRole] = useState<'all' | 'primary' | 'secondary'>('all');
   const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
   const [activePhotoIndex, setActivePhotoIndex] = useState<Record<string, number>>({});
+  const [enrichedMuscleData, setEnrichedMuscleData] = useState<{
+    description?: string;
+    mechanicalRole?: string;
+    attachments?: string;
+    innervation?: string;
+    bloodSupply?: string;
+    commonPathology?: string;
+    highYieldFact?: string;
+    uberonId?: string;
+    fmaId?: string;
+    feneisCode?: string;
+    wikipediaUrl?: string;
+    sections?: AnatomySectionEntry[];
+    clinicalPearls?: string[];
+    githubSources?: string[];
+  } | null>(null);
 
   // Three.js mutable refs
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -136,8 +163,58 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
   const showFibresRef = useRef<boolean>(showFibres);
   const showLabelsRef = useRef<boolean>(showLabels);
   const showJointsRef = useRef<boolean>(showJoints);
+  const sexModeRef = useRef<BodySexMode>(sexMode);
+  const meshBaseTransformsRef = useRef<
+    Map<THREE.Mesh, { px: number; py: number; pz: number; sx: number; sy: number; sz: number }>
+  >(new Map());
+  const allModelMeshesRef = useRef<THREE.Mesh[]>([]);
   const manifestRef = useRef<AnatomyAtlasManifest | null>(null);
   const isSoftwareRef = useRef<boolean>(false);
+
+  const applySexMorphology = useCallback((nextSex: BodySexMode) => {
+    sexModeRef.current = nextSex;
+    const meshes = allModelMeshesRef.current;
+    if (meshes.length === 0) return;
+
+    const nextWholeBox = new THREE.Box3();
+    regionBoundsRef.current.clear();
+
+    for (let i = 0; i < meshes.length; i += 1) {
+      const mesh = meshes[i];
+      const base = meshBaseTransformsRef.current.get(mesh);
+      const reg = (mesh.userData.atlasRegion as ManifestRegion | undefined) ?? null;
+      if (base) {
+        const morph = computeMuscularAtlasSexScale(reg?.muscle, reg?.side, nextSex);
+        mesh.position.set(
+          base.px + morph.offset[0],
+          base.py + morph.offset[1],
+          base.pz + morph.offset[2]
+        );
+        mesh.scale.set(
+          base.sx * morph.scale[0],
+          base.sy * morph.scale[1],
+          base.sz * morph.scale[2]
+        );
+        mesh.updateWorldMatrix(true, false);
+      }
+      if (reg) {
+        const meshBox = new THREE.Box3().setFromObject(mesh);
+        const existingBox = regionBoundsRef.current.get(reg.id);
+        if (existingBox) existingBox.union(meshBox);
+        else regionBoundsRef.current.set(reg.id, meshBox);
+      }
+      nextWholeBox.expandByObject(mesh);
+    }
+
+    if (!nextWholeBox.isEmpty()) {
+      modelBoundsRef.current.copy(nextWholeBox);
+    }
+    invalidateRef.current();
+  }, []);
+
+  useEffect(() => {
+    applySexMorphology(sexMode);
+  }, [sexMode, applySexMorphology]);
 
   useEffect(() => {
     showFibresRef.current = showFibres;
@@ -208,6 +285,80 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
       active = false;
     };
   }, [selectedMuscleId, exerciseCatalog]);
+
+  // 2b. Enrich selected muscle with open-source GitHub repositories (Z-Anatomy, Uberon, BodyParts3D/FMA)
+  useEffect(() => {
+    if (!selectedMuscleId && !selectedRegion) {
+      setEnrichedMuscleData(null);
+      return;
+    }
+
+    const activeGroup = selectedMuscleId ? MUSCLE_GROUPS[selectedMuscleId] : null;
+    const rawGroupName = (activeGroup?.name || '').split('·')[0].trim();
+    const queryName = selectedRegion?.label || rawGroupName || '';
+    if (!queryName) return;
+
+    const apiQueryName =
+      selectedRegion?.label ||
+      (activeGroup?.latin ? `${activeGroup.latin}` : rawGroupName);
+
+    const spec = matchClinicalOntology(
+      `${queryName} ${activeGroup?.name || ''} ${activeGroup?.latin || ''}`,
+      'muscular'
+    );
+    setEnrichedMuscleData(
+      spec
+        ? {
+            mechanicalRole: spec.mechanicalRole,
+            attachments: spec.attachments,
+            innervation: spec.innervation,
+            bloodSupply: spec.bloodSupply,
+            commonPathology: spec.commonPathology,
+            highYieldFact: spec.highYieldPearl,
+            uberonId: spec.uberonHint,
+            fmaId: spec.fmaHint,
+            githubSources: [...GITHUB_ANATOMY_REPOS, 'yuhonas/free-exercise-db'],
+          }
+        : {
+            githubSources: [...GITHUB_ANATOMY_REPOS, 'yuhonas/free-exercise-db'],
+          }
+    );
+
+    const controller = new AbortController();
+    fetch(`/api/anatomy/enrich?name=${encodeURIComponent(apiQueryName)}&system=muscular`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || controller.signal.aborted) return;
+        setEnrichedMuscleData((prev) => ({
+          ...prev,
+          description: data.description || prev?.description,
+          mechanicalRole: data.mechanicalRole || prev?.mechanicalRole,
+          attachments: data.attachments || prev?.attachments,
+          innervation: data.innervation || prev?.innervation,
+          bloodSupply: data.bloodSupply || prev?.bloodSupply,
+          commonPathology: data.commonPathology || prev?.commonPathology,
+          highYieldFact: data.highYieldFact || prev?.highYieldFact,
+          uberonId: data.uberonId || prev?.uberonId,
+          fmaId: data.fmaId || prev?.fmaId,
+          feneisCode: data.feneisCode || prev?.feneisCode,
+          wikipediaUrl: data.wikipediaUrl || prev?.wikipediaUrl,
+          sections: Array.isArray(data.sections) ? data.sections : prev?.sections,
+          clinicalPearls: Array.isArray(data.clinicalPearls)
+            ? data.clinicalPearls
+            : prev?.clinicalPearls,
+          githubSources: Array.isArray(data.githubSources)
+            ? Array.from(new Set([...data.githubSources, 'yuhonas/free-exercise-db']))
+            : prev?.githubSources,
+        }));
+      })
+      .catch(() => {
+        // Offline deterministic ontology remains displayed
+      });
+
+    return () => controller.abort();
+  }, [selectedMuscleId, selectedRegion]);
 
   const updateAppearance = useCallback(() => {
     const selRegion = selectionRef.current.region;
@@ -856,6 +1007,8 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
           appearanceRef.current = [];
           regionMeshesRef.current.clear();
           regionBoundsRef.current.clear();
+          meshBaseTransformsRef.current.clear();
+          allModelMeshesRef.current = modelMeshes;
 
           const wholeBox = new THREE.Box3();
           const seenMaterials = new Set<THREE.Material>();
@@ -863,6 +1016,14 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
             if (!(obj as THREE.Mesh).isMesh) return;
             const mesh = obj as THREE.Mesh;
             modelMeshes.push(mesh);
+            meshBaseTransformsRef.current.set(mesh, {
+              px: mesh.position.x,
+              py: mesh.position.y,
+              pz: mesh.position.z,
+              sx: mesh.scale.x,
+              sy: mesh.scale.y,
+              sz: mesh.scale.z,
+            });
             mesh.updateWorldMatrix(true, false);
 
             // Build BVH tree on non-indexed/indexed geometry for <0.1ms raycasting on phones
@@ -880,6 +1041,20 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
             const reg = resolveRegionForObject(mesh);
             if (reg) {
               mesh.userData.atlasRegion = reg;
+              const morph = computeMuscularAtlasSexScale(reg.muscle, reg.side, sexModeRef.current);
+              const base = meshBaseTransformsRef.current.get(mesh)!;
+              mesh.position.set(
+                base.px + morph.offset[0],
+                base.py + morph.offset[1],
+                base.pz + morph.offset[2]
+              );
+              mesh.scale.set(
+                base.sx * morph.scale[0],
+                base.sy * morph.scale[1],
+                base.sz * morph.scale[2]
+              );
+              mesh.updateWorldMatrix(true, false);
+
               const list = regionMeshesRef.current.get(reg.id) || [];
               list.push(mesh);
               regionMeshesRef.current.set(reg.id, list);
@@ -888,6 +1063,20 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
               const existingBox = regionBoundsRef.current.get(reg.id);
               if (existingBox) existingBox.union(meshBox);
               else regionBoundsRef.current.set(reg.id, meshBox);
+            } else {
+              const morph = computeMuscularAtlasSexScale(undefined, undefined, sexModeRef.current);
+              const base = meshBaseTransformsRef.current.get(mesh)!;
+              mesh.position.set(
+                base.px + morph.offset[0],
+                base.py + morph.offset[1],
+                base.pz + morph.offset[2]
+              );
+              mesh.scale.set(
+                base.sx * morph.scale[0],
+                base.sy * morph.scale[1],
+                base.sz * morph.scale[2]
+              );
+              mesh.updateWorldMatrix(true, false);
             }
             wholeBox.expandByObject(mesh);
 
@@ -976,6 +1165,8 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
         pmrem.dispose();
         renderer.dispose();
         appearanceRef.current = [];
+        meshBaseTransformsRef.current.clear();
+        allModelMeshesRef.current = [];
       };
     };
 
@@ -1050,27 +1241,56 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
         <div className="flex-1 min-w-0 w-full flex flex-col gap-2 lg:sticky lg:top-20 self-start">
           {/* Top Stage Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200 rounded-xl p-2">
-            <div className="flex items-center gap-1" role="group" aria-label="Body framing">
-              {(
-                [
-                  ['full', 'Full Body'],
-                  ['upper', 'Upper Body'],
-                  ['lower', 'Lower Body'],
-                ] as [BodyAreaFraming, string][]
-              ).map(([areaKey, label]) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1" role="group" aria-label="Anatomical sex variant">
                 <button
-                  key={areaKey}
                   type="button"
-                  onClick={() => handleFrameArea(areaKey)}
+                  onClick={() => setSexMode('male')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                    framing === areaKey
-                      ? 'bg-black text-white shadow-xs'
+                    sexMode === 'male'
+                      ? 'bg-sky-700 text-white shadow-xs'
                       : 'bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-100'
                   }`}
                 >
-                  {label}
+                  ♂ Male
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setSexMode('female')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                    sexMode === 'female'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-100'
+                  }`}
+                >
+                  ♀ Female
+                </button>
+              </div>
+
+              <div className="h-4 w-px bg-zinc-300 hidden sm:block" />
+
+              <div className="flex items-center gap-1" role="group" aria-label="Body framing">
+                {(
+                  [
+                    ['full', 'Full Body'],
+                    ['upper', 'Upper Body'],
+                    ['lower', 'Lower Body'],
+                  ] as [BodyAreaFraming, string][]
+                ).map(([areaKey, label]) => (
+                  <button
+                    key={areaKey}
+                    type="button"
+                    onClick={() => handleFrameArea(areaKey)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                      framing === areaKey
+                        ? 'bg-black text-white shadow-xs'
+                        : 'bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5" role="group" aria-label="Display layers">
@@ -1118,6 +1338,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
             ref={containerRef}
             data-matched-regions={matchedRegionCount}
             data-selected-muscle={selectedMuscleId || ''}
+            data-sex-mode={sexMode}
             className="relative w-full h-[430px] sm:h-[510px] md:h-[560px] rounded-xl overflow-hidden bg-[#0c1210] border border-zinc-300 shadow-md select-none touch-none"
           >
             {/* Top-Right Status Badge */}
@@ -1131,7 +1352,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                 <Layers className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
                   {isLoaded
-                    ? `Anatomy Atlas • ${manifest?.regions.length || 126} Muscles`
+                    ? `Anatomy Atlas • ${sexMode === 'female' ? '♀ Female' : '♂ Male'} • ${manifest?.regions.length || 126} Muscles`
                     : `Loading Atlas ${loadProgress}%`}
                 </span>
               </div>
@@ -1284,6 +1505,27 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                   </button>
                 </div>
 
+                {/* Ontology & TA98 / UBERON / FMA Badges */}
+                {(enrichedMuscleData?.uberonId || enrichedMuscleData?.fmaId || enrichedMuscleData?.feneisCode) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {enrichedMuscleData.uberonId && (
+                      <span className="font-mono text-[10px] bg-white border border-zinc-200 px-1.5 py-0.5 rounded text-zinc-700">
+                        {enrichedMuscleData.uberonId}
+                      </span>
+                    )}
+                    {enrichedMuscleData.fmaId && (
+                      <span className="font-mono text-[10px] bg-white border border-zinc-200 px-1.5 py-0.5 rounded text-zinc-700">
+                        {enrichedMuscleData.fmaId}
+                      </span>
+                    )}
+                    {enrichedMuscleData.feneisCode && (
+                      <span className="font-mono text-[10px] bg-white border border-zinc-200 px-1.5 py-0.5 rounded text-zinc-700">
+                        {enrichedMuscleData.feneisCode}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {/* Subdivisions / Sides Selector */}
                 {activeRegionVariants.length > 0 && (
                   <div className="space-y-1">
@@ -1312,6 +1554,102 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                   </div>
                 )}
 
+                {/* Enriched GitHub Anatomy Dossier Sections */}
+                {enrichedMuscleData && (
+                  <div className="space-y-2 border-t border-zinc-200 pt-2">
+                    {enrichedMuscleData.description && (
+                      <p className="text-[11px] text-zinc-700 leading-relaxed line-clamp-4">
+                        {enrichedMuscleData.description}
+                      </p>
+                    )}
+
+                    {enrichedMuscleData.attachments && (
+                      <div className="bg-white border border-zinc-200 rounded p-2">
+                        <span className="text-[10px] font-bold uppercase text-zinc-500 block mb-0.5">
+                          Origin &amp; Attachments
+                        </span>
+                        <p className="text-[11px] text-zinc-700 leading-snug">
+                          {enrichedMuscleData.attachments}
+                        </p>
+                      </div>
+                    )}
+
+                    {(enrichedMuscleData.innervation || enrichedMuscleData.bloodSupply) && (
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {enrichedMuscleData.innervation && (
+                          <div className="bg-white border border-zinc-200 rounded p-2">
+                            <span className="text-[10px] font-bold uppercase text-zinc-500 block mb-0.5">
+                              Innervation
+                            </span>
+                            <p className="text-[11px] text-zinc-700 leading-snug">
+                              {enrichedMuscleData.innervation}
+                            </p>
+                          </div>
+                        )}
+                        {enrichedMuscleData.bloodSupply && (
+                          <div className="bg-white border border-zinc-200 rounded p-2">
+                            <span className="text-[10px] font-bold uppercase text-zinc-500 block mb-0.5">
+                              Vascular Supply
+                            </span>
+                            <p className="text-[11px] text-zinc-700 leading-snug">
+                              {enrichedMuscleData.bloodSupply}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {enrichedMuscleData.commonPathology && (
+                      <div className="bg-white border border-zinc-200 rounded p-2">
+                        <span className="text-[10px] font-bold uppercase text-zinc-500 block mb-0.5">
+                          Clinical Pathology
+                        </span>
+                        <p className="text-[11px] text-zinc-700 leading-snug">
+                          {enrichedMuscleData.commonPathology}
+                        </p>
+                      </div>
+                    )}
+
+                    {enrichedMuscleData.highYieldFact && (
+                      <div className="bg-zinc-900 text-zinc-100 rounded p-2">
+                        <span className="text-[10px] font-bold uppercase text-zinc-400 block mb-0.5">
+                          High-Yield Pearl
+                        </span>
+                        <p className="text-[11px] leading-snug">{enrichedMuscleData.highYieldFact}</p>
+                      </div>
+                    )}
+
+                    {sexMode === 'female' &&
+                      selectedMuscleId &&
+                      FEMALE_MUSCLE_BIOMECHANICS_NOTES[selectedMuscleId] && (
+                        <div className="bg-rose-50 border border-rose-200 text-rose-950 rounded p-2">
+                          <span className="text-[10px] font-bold uppercase text-rose-800 block mb-0.5">
+                            Female Biomechanics &amp; Dimorphism Note
+                          </span>
+                          <p className="text-[11px] leading-snug">
+                            {FEMALE_MUSCLE_BIOMECHANICS_NOTES[selectedMuscleId]}
+                          </p>
+                          <span className="block text-[9px] font-mono text-rose-700 mt-1">
+                            HuBMAP / BodyParts3D Female Morphometry
+                          </span>
+                        </div>
+                      )}
+
+                    {enrichedMuscleData.githubSources && enrichedMuscleData.githubSources.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {enrichedMuscleData.githubSources.map((repo) => (
+                          <span
+                            key={repo}
+                            className="text-[9px] font-mono bg-white border border-zinc-200 text-zinc-600 px-1.5 py-0.5 rounded"
+                          >
+                            {repo}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
@@ -1320,9 +1658,19 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                         `Explain the functional anatomy, origin, insertion, and innervation of: ${
                           selectedRegion ? selectedRegion.label : activeMuscleMeta.name
                         }`,
-                        `Muscle Family: ${activeMuscleMeta.name} (${activeMuscleMeta.latin})\nRegion: ${activeMuscleMeta.area}\nSelected Subdivision: ${
-                          selectedRegion?.label || activeMuscleMeta.name
-                        }`
+                        [
+                          `Muscle Family: ${activeMuscleMeta.name} (${activeMuscleMeta.latin})`,
+                          `Region: ${activeMuscleMeta.area}`,
+                          `Selected Subdivision: ${selectedRegion?.label || activeMuscleMeta.name}`,
+                          enrichedMuscleData?.uberonId ? `Ontology: ${enrichedMuscleData.uberonId} ${enrichedMuscleData.fmaId || ''}` : '',
+                          enrichedMuscleData?.attachments ? `Origin & Attachments: ${enrichedMuscleData.attachments}` : '',
+                          enrichedMuscleData?.mechanicalRole ? `Biomechanical Action: ${enrichedMuscleData.mechanicalRole}` : '',
+                          enrichedMuscleData?.innervation ? `Innervation: ${enrichedMuscleData.innervation}` : '',
+                          enrichedMuscleData?.bloodSupply ? `Blood Supply: ${enrichedMuscleData.bloodSupply}` : '',
+                          enrichedMuscleData?.commonPathology ? `Clinical Pathology: ${enrichedMuscleData.commonPathology}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n')
                       )
                     }
                     className="w-full py-1.5 px-2.5 bg-black hover:bg-zinc-800 text-white rounded text-xs font-semibold flex items-center justify-center gap-1.5"
@@ -1357,7 +1705,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Filter muscle group or Latin term..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-black"
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-zinc-50 text-zinc-900 placeholder:text-zinc-400 border border-zinc-200 rounded-lg focus:outline-none focus:border-black"
                 />
                 {searchQuery && (
                   <button
@@ -1433,13 +1781,13 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                 value={exerciseQuery}
                 onChange={(e) => setExerciseQuery(e.target.value)}
                 placeholder="Search exercise..."
-                className="px-2.5 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-black"
+                className="px-2.5 py-1.5 text-xs bg-zinc-50 text-zinc-900 placeholder:text-zinc-400 border border-zinc-200 rounded-lg focus:outline-none focus:border-black"
               />
               <select
                 value={exerciseEquipment}
                 onChange={(e) => setExerciseEquipment(e.target.value)}
                 aria-label="Filter by equipment"
-                className="px-2 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg"
+                className="px-2 py-1.5 text-xs bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg"
               >
                 <option value="all">All Equipment</option>
                 {availableEquipment.map((eq) => (
@@ -1452,7 +1800,7 @@ export const MuscularAtlas3D: React.FC<MuscularAtlas3DProps> = ({ onAskTutorWith
                 value={exerciseRole}
                 onChange={(e) => setExerciseRole(e.target.value as any)}
                 aria-label="Filter by muscle role"
-                className="px-2 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg"
+                className="px-2 py-1.5 text-xs bg-zinc-50 text-zinc-900 border border-zinc-200 rounded-lg"
               >
                 <option value="all">Primary &amp; Supporting</option>
                 <option value="primary">Primary Mover</option>

@@ -1,3 +1,16 @@
+import {
+  AnatomySectionEntry,
+  RelatedStructureRef,
+  extractDefinitionSections,
+  findRelatedZAnatomyStructures,
+  matchClinicalOntology,
+} from './anatomyGitHubRepo';
+
+import {
+  FEMALE_HRA_STRUCTURES,
+  lookupFemaleStructureSpec,
+} from './femaleAnatomyRepo';
+
 export type ZAnatomySystemKey =
   | 'skeletal'
   | 'joints'
@@ -29,6 +42,17 @@ export interface ZAnatomyMetadata {
   description: string;
   wikipediaUrl?: string;
   highYieldFact: string;
+  mechanicalRole: string;
+  attachments?: string;
+  innervation?: string;
+  bloodSupply?: string;
+  commonPathology?: string;
+  feneisCode?: string;
+  uberonId?: string;
+  fmaId?: string;
+  sections: AnatomySectionEntry[];
+  relatedStructures: RelatedStructureRef[];
+  githubSources: string[];
 }
 
 const SHEATH_MATERIAL_RE =
@@ -41,7 +65,7 @@ const MALE_SPECIFIC_MESH_RE =
   /\b(prostate|prostatic|seminal|ejaculatory|testis|testicular|epididymis|ductus deferens|vas deferens|spermatic|scrotum|scrotal|penis|penile|corpus cavernosum|corpus spongiosum|glans|prepuce|bulbourethral|cremaster|dartos)\b/i;
 
 const FEMALE_SPECIFIC_MESH_RE =
-  /\b(uterus|uterine|cervix|vagina|vaginal|ovary|ovarian|fallopian|salpinx|fimbria|infundibulum|clitoris|labia)\b/i;
+  /\b(uterus|uterine|cervix|cervical|cervicovaginal|vagina|vaginal|ovary|ovarian|fallopian|salpinx|fimbriae?|infundibulum|ampulla|isthmus|fundus|cornua|tubal-ostia|lower-segment|internal-os|external-os|broad-ligament|mesosalpinx|mesovarium|round-ligaments|cardinal-ligaments|uterosacral-ligaments|suspensory-ligaments|uterine-arteries|uterine-veins|mammary|breast|areola|lactiferous|clitoris|labia)\b|^body$/i;
 
 export function isMaleSpecificAnatomyMesh(name?: string): boolean {
   if (!name) return false;
@@ -50,56 +74,28 @@ export function isMaleSpecificAnatomyMesh(name?: string): boolean {
 
 export function isFemaleSpecificAnatomyName(name?: string): boolean {
   if (!name) return false;
-  return FEMALE_SPECIFIC_MESH_RE.test(name);
+  return FEMALE_SPECIFIC_MESH_RE.test(name) || Boolean(lookupFemaleStructureSpec(name));
 }
 
 export const FEMALE_REPRODUCTIVE_SEARCH_ENTRIES: ZAnatomySearchEntry[] = [
-  {
-    rawName: 'Uterus',
-    displayName: 'Uterus',
-    latinName: 'Uterus',
+  ...FEMALE_HRA_STRUCTURES.map((spec) => ({
+    rawName: spec.meshNodeNames[0] || spec.id,
+    displayName: spec.displayName,
+    latinName: spec.latinName,
     official: true,
-    system: 'visceral',
-  },
-  {
-    rawName: 'Cervix of uterus',
-    displayName: 'Cervix of uterus',
-    latinName: 'Cervix uteri',
-    official: true,
-    system: 'visceral',
-  },
-  {
-    rawName: 'Vagina',
-    displayName: 'Vagina',
-    latinName: 'Vagina',
-    official: true,
-    system: 'visceral',
-  },
-  {
-    rawName: 'Fallopian tube.l',
-    displayName: 'Fallopian tube (Left)',
-    latinName: 'Tuba uterina sinistra',
-    official: true,
-    system: 'visceral',
-  },
-  {
-    rawName: 'Fallopian tube.r',
-    displayName: 'Fallopian tube (Right)',
-    latinName: 'Tuba uterina dextra',
-    official: true,
-    system: 'visceral',
-  },
-  {
-    rawName: 'Ovary.l',
-    displayName: 'Ovary (Left)',
-    latinName: 'Ovarium sinistrum',
-    official: true,
-    system: 'visceral',
-  },
+    system: spec.system as ZAnatomySystemKey,
+  })),
   {
     rawName: 'Ovary.r',
     displayName: 'Ovary (Right)',
     latinName: 'Ovarium dextrum',
+    official: true,
+    system: 'visceral',
+  },
+  {
+    rawName: 'Mammary gland.r',
+    displayName: 'Mammary gland (Right)',
+    latinName: 'Glandula mammaria dextra',
     official: true,
     system: 'visceral',
   },
@@ -112,6 +108,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description: string;
     wikipediaUrl: string;
     highYieldFact: string;
+    attachments: string;
+    innervation: string;
+    bloodSupply: string;
+    commonPathology: string;
+    mechanicalRole: string;
   }
 > = {
   Uterus: {
@@ -119,6 +120,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Hollow, pear-shaped muscular organ of the true pelvis positioned posterosuperior to the urinary bladder and anterior to the rectum. Composed of perimetrium, thick smooth-muscle myometrium, and cyclical endometrium.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Uterus',
+    mechanicalRole: 'Cyclical endometrium implantation bed and forceful oxytocin-driven smooth-muscle expulsive pump.',
+    attachments: 'Supported laterally by cardinal (Mackenrodt) & uterosacral ligaments, broad ligament mesometrium, and round ligament.',
+    innervation: 'Uterovaginal plexus via inferior hypogastric autonomic plexus (T12–L2 sympathetic; S2–S4 visceral afferents above pelvic pain line).',
+    bloodSupply: 'Uterine arteries (from internal iliac anterior division) anastomosing with ovarian arteries; drained via uterine venous plexus.',
+    commonPathology: 'Leiomyomas (fibroids), adenomyosis, endometriosis, endometrial carcinoma, and uterine prolapse.',
     highYieldFact:
       'Normally anteverted and anteflexed over the bladder; the uterine artery crosses anterior/superior to the ureter ("water under the bridge").',
   },
@@ -127,6 +133,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Cylindrical inferior fibromuscular neck of the uterus projecting into the upper vaginal vault, forming the internal and external cervical os around the endocervical canal.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Cervix',
+    mechanicalRole: 'Dense collagenous sphincter maintaining fetal gestation under intrauterine pressure until effacement and dilation.',
+    attachments: 'Stabilized at the pelvic floor by the cardinal (transverse cervical) and pubocervical ligaments.',
+    innervation: 'Pelvic splanchnic parasympathetic & pain fibers (S2–S4) below the pelvic pain line.',
+    bloodSupply: 'Cervicovaginal descending branch of the uterine artery; lymphatic drainage to internal/external iliac & obturator nodes.',
+    commonPathology: 'Cervical intraepithelial neoplasia (CIN), HPV 16/18 squamous cell carcinoma, and cervical incompetence.',
     highYieldFact:
       'The transformation zone (squamocolumnar junction) between columnar endocervix and stratified squamous ectocervix is the prime site for HPV-driven dysplasia.',
   },
@@ -135,6 +146,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Distensible fibromuscular canal extending posterosuperiorly from the vestibule to the uterine cervix, forming anterior, posterior, and lateral vaginal fornices.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Vagina',
+    mechanicalRole: 'Elastic reproductive & parturition conduit supported dynamically by the pubococcygeus levator ani sling.',
+    attachments: 'Superiorly encloses the uterine cervix forming fornices; anteriorly relates to bladder base/urethra; posteriorly relates to Pouch of Douglas and rectum.',
+    innervation: 'Upper 2/3 visceral autonomic (S2–S4 pelvic splanchnic); lower 1/3 somatic pain fibers via pudendal nerve (S2–S4).',
+    bloodSupply: 'Vaginal & uterine arteries (internal iliac) Superiorly; internal pudendal artery inferiorly.',
+    commonPathology: 'Pelvic organ prolapse (cystocele/rectocele), bacterial vaginosis, and upper vs. lower nodal metastatic divergence.',
     highYieldFact:
       'The posterior vaginal fornix lies directly adjacent to the rectouterine pouch (Pouch of Douglas), allowing culdocentesis access to intraperitoneal fluid.',
   },
@@ -143,6 +159,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Paired seromuscular uterine tubes connecting the uterine cornua to the peritoneal cavity near each ovary via the intramural, isthmic, ampullary, and fimbriated infundibular segments.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Fallopian_tube',
+    mechanicalRole: 'Ciliated peristaltic mucosal escalator transporting ovulated oocytes medially and spermatozoa laterally.',
+    attachments: 'Suspended along the superior free border of the broad ligament via the mesosalpinx.',
+    innervation: 'Mixed autonomic sympathetic (T10–L2) and parasympathetic fibers travelling along ovarian & uterine plexuses.',
+    bloodSupply: 'Dual anastomotic arcade from tubal branches of both uterine and ovarian arteries.',
+    commonPathology: 'Ectopic pregnancy (>90% ampullary), acute salpingitis/pelvic inflammatory disease (PID), and Fitz-Hugh-Curtis adhesions.',
     highYieldFact:
       'Fertilization typically occurs in the wide ampullary segment, which is also the most frequent implantation site for ectopic pregnancy.',
   },
@@ -151,6 +172,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Paired almond-shaped female gonads suspended on the posterior broad ligament by the mesovarium, ovarian ligament medially, and suspensory (infundibulopelvic) ligament laterally.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Ovary',
+    mechanicalRole: 'Primary female gametogenic and steroidogenic endocrine gonad synthesizing estradiol, progesterone, and inhibin.',
+    attachments: 'Suspended between the pelvic sidewall (suspensory ligament) and lateral uterus (proper ovarian ligament) via posterior mesovarium.',
+    innervation: 'Ovarian autonomic plexus (T10–T11 renal/aortic sympathetic) descending inside the suspensory ligament.',
+    bloodSupply: 'Ovarian artery directly from abdominal aorta (L2) via suspensory ligament; para-aortic lymphatic drainage.',
+    commonPathology: 'PCOS follicular cysts, ovarian torsion (infundibulopelvic pedicle twist), dermoid teratoma, and epithelial surface carcinoma.',
     highYieldFact:
       'Ovarian vessels travel in the suspensory ligament (from abdominal aorta) while the uterine-ovarian anastomosis runs with the ovarian ligament.',
   },
@@ -159,6 +185,11 @@ export const FEMALE_REPRODUCTIVE_METADATA: Record<
     description:
       'Fibromuscular cord within the broad ligament anchoring the medial pole of each ovary to the lateral uterine cornu just inferior to the fallopian tube.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Ovarian_ligament',
+    mechanicalRole: 'Static fibromuscular tether stabilizing ovarian position and housing the utero-ovarian vascular anastomosis.',
+    attachments: 'Connects inferior/medial ovarian pole to lateral uterine body posteroinferior to utero-tubal junction.',
+    innervation: 'Autonomic afferent fibers accompanying the utero-ovarian arterial branch.',
+    bloodSupply: 'Anastomotic ovarian branch of the uterine artery.',
+    commonPathology: 'Surgical landmark during oophorectomy/salpingo-oophorectomy; elongated in ovarian torsion.',
     highYieldFact:
       'Embryologically derived from the gubernaculum, homologous to the round ligament of the uterus distally.',
   },
@@ -208,24 +239,15 @@ export function isTranslucentSheathMaterialOrMesh(
 export function parseZAnatomyDefinition(rawDef?: string): {
   summary: string;
   wikipediaUrl?: string;
+  sections: AnatomySectionEntry[];
+  feneisCode?: string;
+  extractedInnervation?: string;
+  extractedBloodSupply?: string;
+  extractedAttachments?: string;
+  extractedFunction?: string;
+  extractedClinical?: string;
 } {
-  if (!rawDef) {
-    return { summary: '' };
-  }
-
-  let wikipediaUrl: string | undefined;
-  const urlMatch = rawDef.match(/https?:\/\/[^\s]+/i);
-  if (urlMatch) {
-    wikipediaUrl = urlMatch[0].replace(/[),.;]+$/, '');
-  }
-
-  const summary = rawDef
-    .replace(/https?:\/\/[^\s]+/gi, '')
-    .replace(/==+\s*([^=]+?)\s*==+/g, '$1:')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  return { summary, wikipediaUrl };
+  return extractDefinitionSections(rawDef);
 }
 
 function findDictionaryValue<T>(
@@ -276,6 +298,65 @@ export function lookupZAnatomyMetadata(
   const displayName = cleanZAnatomyName(meshName);
   const bare = stripLaterality(meshName);
 
+  const hraSpec = lookupFemaleStructureSpec(meshName);
+  if (hraSpec) {
+    return {
+      rawName: meshName,
+      displayName: /\.l$/i.test(meshName)
+        ? `${hraSpec.displayName} (Left)`
+        : /\.r$/i.test(meshName)
+          ? `${hraSpec.displayName} (Right)`
+          : hraSpec.displayName,
+      latinName: hraSpec.latinName,
+      isOfficialTA: true,
+      system: hraSpec.system as ZAnatomySystemKey,
+      description: hraSpec.description,
+      wikipediaUrl: hraSpec.wikipediaUrl,
+      highYieldFact: hraSpec.highYieldFact,
+      mechanicalRole: hraSpec.mechanicalRole,
+      attachments: hraSpec.attachments,
+      innervation: hraSpec.innervation,
+      bloodSupply: hraSpec.bloodSupply,
+      commonPathology: hraSpec.commonPathology,
+      uberonId: hraSpec.uberonId,
+      fmaId: hraSpec.fmaId,
+      sections: [],
+      relatedStructures:
+        hraSpec.group === 'Anterior Thoracic (Mammary)'
+          ? [
+              {
+                rawName: 'Sternocostal head of pectoralis major muscle.l',
+                displayName: 'Pectoralis Major (Left)',
+                relation: 'Deep Muscular Bed',
+              },
+              {
+                rawName: 'Body of sternum',
+                displayName: 'Body of sternum',
+                relation: 'Medial Sternal Border',
+              },
+              {
+                rawName: 'Mammary gland.r',
+                displayName: 'Mammary Gland (Right)',
+                relation: 'Contralateral Symmetry',
+              },
+            ]
+          : FEMALE_HRA_STRUCTURES.filter(
+              (s) => s.id !== hraSpec.id && s.group !== 'Anterior Thoracic (Mammary)'
+            )
+              .slice(0, 5)
+              .map((s) => ({
+                rawName: s.meshNodeNames[0] || s.id,
+                displayName: s.displayName,
+                relation: s.group,
+              })),
+      githubSources: [
+        'HuBMAP HRA (Visible Human Female, CC BY 4.0)',
+        'organui/uterus-3d',
+        'obophenotype/uberon',
+      ],
+    };
+  }
+
   const femaleMeta = FEMALE_REPRODUCTIVE_METADATA[bare];
   if (femaleMeta) {
     return {
@@ -287,6 +368,14 @@ export function lookupZAnatomyMetadata(
       description: femaleMeta.description,
       wikipediaUrl: femaleMeta.wikipediaUrl,
       highYieldFact: femaleMeta.highYieldFact,
+      mechanicalRole: femaleMeta.mechanicalRole,
+      attachments: femaleMeta.attachments,
+      innervation: femaleMeta.innervation,
+      bloodSupply: femaleMeta.bloodSupply,
+      commonPathology: femaleMeta.commonPathology,
+      sections: [],
+      relatedStructures: findRelatedZAnatomyStructures(meshName, 'visceral', systemsMap, cleanZAnatomyName, 5),
+      githubSources: ['Z-Anatomy (Models-of-human-anatomy)', 'obophenotype/uberon', 'BodyParts3D / FMA'],
     };
   }
 
@@ -295,7 +384,7 @@ export function lookupZAnatomyMetadata(
   const isOfficialTA = Boolean(lexEntry?.official);
 
   const rawDef = findDictionaryValue(definitions, meshName);
-  const { summary, wikipediaUrl } = parseZAnatomyDefinition(rawDef);
+  const parsed = parseZAnatomyDefinition(rawDef);
 
   let resolvedSystem: ZAnatomySystemKey = fallbackSystem;
   for (const [sysKey, list] of Object.entries(systemsMap)) {
@@ -310,9 +399,27 @@ export function lookupZAnatomyMetadata(
     }
   }
 
+  const ontologySpec = matchClinicalOntology(`${displayName} ${bare}`, resolvedSystem);
+
   const description =
-    summary ||
+    parsed.summary ||
     `${displayName} is an anatomical structure of the ${resolvedSystem} system, registered with surrounding musculoskeletal and neurovascular landmarks.`;
+
+  const relatedStructures = findRelatedZAnatomyStructures(
+    meshName,
+    resolvedSystem,
+    systemsMap,
+    cleanZAnatomyName,
+    6
+  );
+
+  const githubSources = ['Z-Anatomy (Models-of-human-anatomy)'];
+  if (ontologySpec) {
+    githubSources.push('BodyParts3D / FMA', 'obophenotype/uberon');
+  }
+  if (parsed.wikipediaUrl) {
+    githubSources.push('Open Wikipedia Anatomy Reference');
+  }
 
   return {
     rawName: meshName,
@@ -321,8 +428,22 @@ export function lookupZAnatomyMetadata(
     isOfficialTA,
     system: resolvedSystem,
     description,
-    wikipediaUrl,
-    highYieldFact: SYSTEM_HIGH_YIELD_HINTS[resolvedSystem],
+    wikipediaUrl: parsed.wikipediaUrl,
+    highYieldFact: ontologySpec?.highYieldPearl || SYSTEM_HIGH_YIELD_HINTS[resolvedSystem],
+    mechanicalRole:
+      parsed.extractedFunction ||
+      ontologySpec?.mechanicalRole ||
+      `${resolvedSystem.toUpperCase()} anatomical component contributing to regional mechanical integrity and physiological homeostasis.`,
+    attachments: parsed.extractedAttachments || ontologySpec?.attachments,
+    innervation: parsed.extractedInnervation || ontologySpec?.innervation,
+    bloodSupply: parsed.extractedBloodSupply || ontologySpec?.bloodSupply,
+    commonPathology: parsed.extractedClinical || ontologySpec?.commonPathology,
+    feneisCode: parsed.feneisCode,
+    uberonId: ontologySpec?.uberonHint,
+    fmaId: ontologySpec?.fmaHint,
+    sections: parsed.sections,
+    relatedStructures,
+    githubSources,
   };
 }
 
