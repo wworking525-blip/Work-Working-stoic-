@@ -1,4 +1,5 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
+import helmet from 'helmet';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -69,8 +70,22 @@ import { createSupabaseContext, fromSupabaseUrl } from '@supabase/server';
 import { resolveEnv as resolveSupabaseServerEnv, verifyAuth } from '@supabase/server/core';
 import { spawn } from 'child_process';
 import os from 'os';
-import { readFile, writeFile, unlink, mkdir, readdir, stat } from 'fs/promises';
+import { readFile, writeFile, unlink, mkdir, readdir, stat, rm } from 'fs/promises';
 import crypto from 'crypto';
+import {
+  createWorkspaceToken,
+  verifyWorkspaceToken,
+  createSemaphore,
+  SlidingWindowRateLimiter,
+  withRetryBackoff,
+  normalizeTutorCacheKey,
+  parseMcqListWithZod,
+  parseAllowedOrigins,
+  isAllowedOrigin,
+  TutorModeRequestSchema,
+  McqRequestSchema,
+  AgentStreamRequestSchema,
+} from './src/utils/serverHardening.ts';
 import {
   INTERACTIONS_FREE_MODEL,
   MAX_SANDBOX_FILE_BYTES,
@@ -100,19 +115,134 @@ const isProd = process.env.NODE_ENV === 'production';
 const PORT = 3000;
 
 const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 
-// Permissive CORS for mobile emulator (Android 10.0.2.2, iOS Simulator localhost, Expo dev client)
+// Security headers tuned to keep AI Studio preview iframe, WebGL, and Draco WASM decoders working
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    frameguard: false,
+  })
+);
+
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const WORKSPACE_SIGNING_SECRET =
+  process.env.WORKSPACE_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const MAX_CONCURRENT_PYTHON = Math.max(1, Number(process.env.MAX_CONCURRENT_PYTHON || 4));
+const SANDBOX_TTL_MS = Math.max(60_000, Number(process.env.SANDBOX_TTL_MS || 60 * 60 * 1000));
+const pythonSemaphore = createSemaphore(MAX_CONCURRENT_PYTHON);
+const aiRateLimiter = new SlidingWindowRateLimiter({
+  maxRequests: Number(process.env.AI_RATE_LIMIT_PER_MIN || 40),
+  windowMs: 60_000,
+});
+const agentRateLimiter = new SlidingWindowRateLimiter({
+  maxRequests: Number(process.env.AGENT_RATE_LIMIT_PER_MIN || 15),
+  windowMs: 60_000,
+});
+const tutorResponseCache = new EdgeCacheStore<string>(200);
+
+function createRateLimitMiddleware(limiter: SlidingWindowRateLimiter) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const clientKey = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const result = limiter.check(clientKey);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      return res.status(429).json({
+        error: `Too many requests. Please wait ${result.retryAfterSec}s before trying again.`,
+      });
+    }
+    return next();
+  };
+}
+
+const aiRateLimitMiddleware = createRateLimitMiddleware(aiRateLimiter);
+const agentRateLimitMiddleware = createRateLimitMiddleware(agentRateLimiter);
+
+// Periodic cleanup of expired sandbox temp directories and rate-limit buckets
+setInterval(async () => {
+  const now = Date.now();
+  aiRateLimiter.prune(now);
+  agentRateLimiter.prune(now);
+  try {
+    const tmpDir = os.tmpdir();
+    const entries = await readdir(tmpDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('stoic-sandbox-')) continue;
+      const fullPath = path.join(tmpDir, entry.name);
+      const info = await stat(fullPath).catch(() => null);
+      if (info && now - info.mtimeMs > SANDBOX_TTL_MS) {
+        await rm(fullPath, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore transient cleanup errors
+  }
+}, 10 * 60 * 1000).unref();
+
+// Origin-checked CORS policy (same-origin, configured ALLOWED_ORIGINS, localhost dev, preview hosts)
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  const allowed = isAllowedOrigin(origin, ALLOWED_ORIGINS, {
+    isProd,
+    appUrl: process.env.APP_URL,
+  });
+
+  if (origin && !allowed) {
+    if (req.method === 'OPTIONS') {
+      return res.status(403).json({ error: 'Origin not allowed by CORS policy.' });
+    }
+    return res.status(403).json({ error: 'Origin not allowed by CORS policy.' });
+  }
+
+  if (origin && allowed) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-api-key');
+  res.header(
+    'Access-Control-Allow-Headers',
+    'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-api-key, X-Workspace-Token'
+  );
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
 
-app.use(express.json({ limit: '30mb' }));
+// Scoped JSON payload limits: 100kb default, larger limits only on explicit upload/material routes
+const jsonParser100k = express.json({ limit: '100kb' });
+const jsonParser2m = express.json({ limit: '2mb' });
+const jsonParser10m = express.json({ limit: '10mb' });
+const jsonParser30m = express.json({ limit: '30mb' });
+
+app.use((req, res, next) => {
+  const p = req.path;
+  if (
+    p === '/api/pdf/extract-text' ||
+    p === '/api/textbooks/upload' ||
+    p === '/api/knowledge/upload'
+  ) {
+    return jsonParser30m(req, res, next);
+  }
+  if (p === '/api/gemini/tutor/qa') {
+    return jsonParser10m(req, res, next);
+  }
+  if (
+    p === '/api/gemini/tutor' ||
+    p === '/api/gemini/mcq' ||
+    p === '/api/gemini/chat' ||
+    p === '/api/interactions/agent' ||
+    p === '/api/interactions/agent/stream' ||
+    p === '/api/adaptive/generate' ||
+    p === '/api/adaptive/retrieve'
+  ) {
+    return jsonParser2m(req, res, next);
+  }
+  return jsonParser100k(req, res, next);
+});
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -151,10 +281,10 @@ async function generateWithModelFallback(
     return (await Promise.race([requestPromise, timeoutPromise])) as any;
   };
 
-  // Try primary models first
+  // Try primary models first with jittered exponential backoff on transient 429/503 errors
   for (const model of PRIMARY_MODELS) {
     try {
-      return await runRequest(model);
+      return await withRetryBackoff(() => runRequest(model), { retries: 1, baseDelayMs: 250, maxDelayMs: 800 });
     } catch (err: any) {
       const errorText = err?.message || err?.status || JSON.stringify(err || '');
       const isQuotaOrNotFound =
@@ -189,22 +319,42 @@ function callAdaptiveEngine(command: string, args: string[] = [], stdinPayload?:
   return new Promise((resolve, reject) => {
     const pythonCmd = 'python3';
     const scriptPath = path.join(__dirname, 'adaptive_learning.py');
-    const child = spawn(pythonCmd, [scriptPath, command, ...args], {
-      env: { ...process.env, LEARNING_DB: process.env.LEARNING_DB || path.join(__dirname, 'learning.db') },
+    const child = spawn(pythonCmd, ['-I', scriptPath, command, ...args], {
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        PYTHONDONTWRITEBYTECODE: '1',
+        PYTHONNOUSERSITE: '1',
+        LEARNING_DB: process.env.LEARNING_DB || path.join(__dirname, 'learning.db'),
+      },
     });
+
+    const adaptiveTimer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore if already exited
+      }
+      reject(new Error('Adaptive engine process timed out'));
+    }, 15_000);
 
     let stdoutData = '';
     let stderrData = '';
 
     child.stdout.on('data', (chunk) => {
-      stdoutData += chunk.toString();
+      if (stdoutData.length < 512_000) stdoutData += chunk.toString();
     });
 
     child.stderr.on('data', (chunk) => {
-      stderrData += chunk.toString();
+      if (stderrData.length < 64_000) stderrData += chunk.toString();
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(adaptiveTimer);
+      reject(new Error(err.message || 'Failed to execute adaptive engine'));
     });
 
     child.on('close', (code) => {
+      clearTimeout(adaptiveTimer);
       if (code !== 0 && !stdoutData) {
         return reject(new Error(stderrData || `Python adaptive engine process exited with code ${code}`));
       }
@@ -1130,13 +1280,25 @@ RULES:
 
 // STOIC Grounded Medical Tutor Modes (First Principles, Simple, Podcast, FAQs)
 // Backend automatically enriches responses using university curriculum corpus & JSONL knowledge
-app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
-  const { material, question, mode = 'first_principles', apiKey } = req.body;
-  if (!material || typeof material !== 'string' || material.trim().length === 0) {
+app.post('/api/gemini/tutor', aiRateLimitMiddleware, async (req: Request, res: Response) => {
+  const parsedBody = TutorModeRequestSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Please provide study material or notes.' });
+  }
+  const { material, question, mode, apiKey } = parsedBody.data;
+  if (!material.trim()) {
     return res.status(400).json({ error: 'Please provide study material or notes.' });
   }
 
   const trimmedMaterial = material.slice(0, 300000);
+  const cacheKey = normalizeTutorCacheKey(mode, question, trimmedMaterial);
+  if (!apiKey) {
+    const cached = tutorResponseCache.get(cacheKey);
+    if (cached) {
+      return res.json({ result: cached, cached: true });
+    }
+  }
+
   const backendContext = getBackendCorpusContextForTopic(`${question || ''} ${trimmedMaterial.slice(0, 500)}`, 2);
   const enrichedInput = backendContext
     ? `${trimmedMaterial}\n\n[Backend Clinical Curriculum Reference]\n${backendContext}`
@@ -1181,31 +1343,39 @@ app.post('/api/gemini/tutor', async (req: Request, res: Response) => {
     });
 
     if (response.text && response.text.trim().length > 0) {
+      if (!apiKey) {
+        tutorResponseCache.set(cacheKey, response.text, 5 * 60 * 1000);
+      }
       return res.json({ result: response.text });
     }
     throw new Error('Empty response');
   } catch {
     console.log('[Tutor Engine] Serving synthesized clinical learning material with backend enrichment.');
-    if (mode === 'first_principles') {
-      return res.json({ result: generateFirstPrinciples(enrichedInput, question) });
-    } else if (mode === 'simple') {
-      return res.json({ result: generateSimplifiedExplanation(enrichedInput, question) });
-    } else if (mode === 'podcast') {
-      return res.json({ result: generatePodcastScript(enrichedInput, question) });
-    } else {
-      return res.json({ result: generateFirstPrinciples(enrichedInput, question) });
+    const fallbackResult =
+      mode === 'simple'
+        ? generateSimplifiedExplanation(enrichedInput, question)
+        : mode === 'podcast'
+        ? generatePodcastScript(enrichedInput, question)
+        : generateFirstPrinciples(enrichedInput, question);
+    if (!apiKey) {
+      tutorResponseCache.set(cacheKey, fallbackResult, 60 * 1000);
     }
+    return res.json({ result: fallbackResult });
   }
 });
 
 // High-Yield USMLE MCQ Generator Endpoint
-app.post('/api/gemini/mcq', async (req: Request, res: Response) => {
-  const { material, count = 25, level = 'mixed', systemName = 'Human Anatomy', apiKey } = req.body;
-  if (!material || typeof material !== 'string' || material.trim().length === 0) {
+app.post('/api/gemini/mcq', aiRateLimitMiddleware, async (req: Request, res: Response) => {
+  const parsedBody = McqRequestSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Please provide material to generate MCQs from.' });
+  }
+  const { material, count, level, systemName, apiKey } = parsedBody.data;
+  if (!material.trim()) {
     return res.status(400).json({ error: 'Please provide material to generate MCQs from.' });
   }
 
-  const numQuestions = Math.min(Math.max(1, parseInt(count, 10) || 10), 50);
+  const numQuestions = Math.min(Math.max(1, parseInt(String(count), 10) || 10), 50);
   const trimmedMaterial = material.slice(0, 100000);
   const backendContext = getBackendCorpusContextForTopic(`${systemName} ${trimmedMaterial.slice(0, 400)}`, 2);
   const mcqPromptMaterial = backendContext
@@ -1254,53 +1424,11 @@ Ensure correct is either the letter or text matching the correct option.`;
       },
     });
 
-    const parsed = JSON.parse(response.text || '[]');
-    let rawList: any[] = [];
-    if (Array.isArray(parsed)) {
-      rawList = parsed;
-    } else if (parsed.questions && Array.isArray(parsed.questions)) {
-      rawList = parsed.questions;
-    } else if (parsed.quizzes && Array.isArray(parsed.quizzes)) {
-      rawList = parsed.quizzes;
-    }
-
-    const questionsList = rawList.map((item: any, idx: number) => {
-      const qText = item.question || item.q || `Question ${idx + 1}`;
-      const opts = Array.isArray(item.options) ? item.options : ['Option A', 'Option B', 'Option C', 'Option D'];
-
-      let answerIdx = 0;
-      if (typeof item.answer === 'number' && item.answer >= 0 && item.answer < opts.length) {
-        answerIdx = item.answer;
-      } else if (typeof item.correct === 'string') {
-        const c = item.correct.trim().toUpperCase();
-        if (c === 'A') answerIdx = 0;
-        else if (c === 'B') answerIdx = 1;
-        else if (c === 'C') answerIdx = 2;
-        else if (c === 'D') answerIdx = 3;
-        else {
-          const found = opts.findIndex((o: string) => o.toLowerCase().trim() === item.correct.toLowerCase().trim());
-          answerIdx = found >= 0 ? found : 0;
-        }
-      }
-
-      return {
-        id: item.id || `q-${idx}`,
-        question: qText,
-        q: qText,
-        options: opts,
-        correct: ['A', 'B', 'C', 'D'][answerIdx] || 'A',
-        answer: answerIdx,
-        level: item.level || level || 'clinical',
-        why: item.why || `Option ${['A', 'B', 'C', 'D'][answerIdx]} is the correct clinical answer based on anatomical principles.`,
-        evidence: item.evidence || trimmedMaterial.slice(0, 150),
-        pearl: item.pearl || 'High-yield board examination pearl.',
-      };
-    });
-
+    const questionsList = parseMcqListWithZod(response.text || '[]', level, trimmedMaterial);
     if (questionsList.length > 0) {
       return res.json({ questions: questionsList });
     }
-    throw new Error('Empty questions');
+    throw new Error('Empty or invalid MCQ schema response');
   } catch {
     console.log('[MCQ Engine] Serving verified clinical board examination questions.');
     const fallbackMCQs = generateMCQSet(mcqPromptMaterial, numQuestions, level, systemName).map((q: any) => ({
@@ -2533,7 +2661,8 @@ async function listSandboxWorkspaceFiles(envDir: string, maxFiles = 30): Promise
 
 async function runPythonInSandbox(
   envDir: string,
-  args: { scriptPath?: string; code?: string }
+  args: { scriptPath?: string; code?: string },
+  signal?: AbortSignal
 ): Promise<{ exitCode: number; timedOut: boolean; stdout: string; stderr: string }> {
   let targetAbsPath = '';
   let cleanupInline = false;
@@ -2550,66 +2679,101 @@ async function runPythonInSandbox(
     throw new Error('run_python requires either script_path or code.');
   }
 
-  return await new Promise((resolve) => {
-    const child = spawn('python3', [targetAbsPath], {
-      cwd: envDir,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+  try {
+    return await pythonSemaphore.withSlot(
+      () =>
+        new Promise((resolve) => {
+          if (signal?.aborted) {
+            return resolve({
+              exitCode: 130,
+              timedOut: false,
+              stdout: '',
+              stderr: 'Execution aborted by client',
+            });
+          }
 
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
+          // Isolated Python mode (-I) with stripped env so server API keys never leak into subprocesses
+          const child = spawn('python3', ['-I', targetAbsPath], {
+            cwd: envDir,
+            env: {
+              PATH: process.env.PATH || '/usr/bin:/bin',
+              PYTHONDONTWRITEBYTECODE: '1',
+              PYTHONNOUSERSITE: '1',
+              TMPDIR: envDir,
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // Ignore if already exited
-      }
-    }, PYTHON_EXECUTION_TIMEOUT_MS);
+          let stdout = '';
+          let stderr = '';
+          let timedOut = false;
+          let aborted = false;
 
-    child.stdout?.on('data', (chunk) => {
-      if (stdout.length < MAX_PYTHON_OUTPUT_CHARS) {
-        stdout += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stdout.length);
-      }
-    });
+          const onAbort = () => {
+            aborted = true;
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // Ignore if already exited
+            }
+          };
+          signal?.addEventListener('abort', onAbort, { once: true });
 
-    child.stderr?.on('data', (chunk) => {
-      if (stderr.length < MAX_PYTHON_OUTPUT_CHARS) {
-        stderr += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stderr.length);
-      }
-    });
+          const timer = setTimeout(() => {
+            timedOut = true;
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // Ignore if already exited
+            }
+          }, PYTHON_EXECUTION_TIMEOUT_MS);
 
-    child.on('error', async (err) => {
-      clearTimeout(timer);
-      if (cleanupInline) await unlink(targetAbsPath).catch(() => {});
-      resolve({
-        exitCode: 1,
-        timedOut: false,
-        stdout,
-        stderr: err.message || 'Failed to spawn python3',
-      });
-    });
+          child.stdout?.on('data', (chunk) => {
+            if (stdout.length < MAX_PYTHON_OUTPUT_CHARS) {
+              stdout += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stdout.length);
+            }
+          });
 
-    child.on('close', async (code) => {
-      clearTimeout(timer);
-      if (cleanupInline) await unlink(targetAbsPath).catch(() => {});
-      resolve({
-        exitCode: typeof code === 'number' ? code : timedOut ? 124 : 1,
-        timedOut,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
-      });
-    });
-  });
+          child.stderr?.on('data', (chunk) => {
+            if (stderr.length < MAX_PYTHON_OUTPUT_CHARS) {
+              stderr += String(chunk).slice(0, MAX_PYTHON_OUTPUT_CHARS - stderr.length);
+            }
+          });
+
+          child.on('error', (err) => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            resolve({
+              exitCode: 1,
+              timedOut: false,
+              stdout,
+              stderr: err.message || 'Failed to spawn python3',
+            });
+          });
+
+          child.on('close', (code) => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            resolve({
+              exitCode: typeof code === 'number' ? code : timedOut ? 124 : aborted ? 130 : 1,
+              timedOut,
+              stdout: stdout.trim(),
+              stderr: (aborted ? 'Execution aborted by client' : stderr).trim(),
+            });
+          });
+        }),
+      signal
+    );
+  } finally {
+    if (cleanupInline) await unlink(targetAbsPath).catch(() => {});
+  }
 }
 
 async function executeSandboxToolCall(
   envDir: string,
   toolName: string,
-  rawArgs: Record<string, unknown>
+  rawArgs: Record<string, unknown>,
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
   try {
     if (toolName === 'write_file') {
@@ -2684,7 +2848,7 @@ async function executeSandboxToolCall(
       const scriptPath =
         typeof rawArgs?.script_path === 'string' ? rawArgs.script_path : undefined;
       const code = typeof rawArgs?.code === 'string' ? rawArgs.code : undefined;
-      const execResult = await runPythonInSandbox(envDir, { scriptPath, code });
+      const execResult = await runPythonInSandbox(envDir, { scriptPath, code }, signal);
       return {
         ok: execResult.exitCode === 0 && !execResult.timedOut,
         payload: execResult,
@@ -2693,9 +2857,13 @@ async function executeSandboxToolCall(
 
     if (toolName === 'fetch_url') {
       const targetUrl = validatePublicFetchUrl(String(rawArgs?.url ?? ''));
+      const combinedSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+        : AbortSignal.timeout(FETCH_TIMEOUT_MS);
       const response = await fetch(targetUrl.toString(), {
         headers: { 'User-Agent': 'aistudio-build-stoic-agent/1.0' },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        redirect: 'error',
+        signal: combinedSignal,
       });
       const contentType = response.headers.get('content-type') || '';
       const rawBody = await response.text();
@@ -2730,7 +2898,8 @@ async function consumeStreamingInteraction(
     message?: string;
     text?: string;
     usage?: InteractionUsageMetrics;
-  }) => void
+  }) => void,
+  signal?: AbortSignal
 ): Promise<{
   id: string;
   steps: any[];
@@ -2755,6 +2924,9 @@ async function consumeStreamingInteraction(
   const argBuffers = new Map<number, string>();
 
   for await (const event of stream) {
+    if (signal?.aborted) {
+      throw new Error('Request aborted by client');
+    }
     if (!event || typeof event !== 'object') continue;
 
     if (event.event_type === 'interaction.created' || event.event_type === 'interaction.completed') {
@@ -2849,6 +3021,7 @@ async function runAgentInteractionTurn(
     input: string;
     previousInteractionId?: string;
     environmentId?: string;
+    environmentToken?: string;
     enableSearch?: boolean;
     material?: string;
     persona?: AgentPersonaId;
@@ -2859,7 +3032,8 @@ async function runAgentInteractionTurn(
     step?: AgentSandboxStep;
     text?: string;
     usage?: InteractionUsageMetrics;
-  }) => void
+  }) => void,
+  signal?: AbortSignal
 ) {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY is not configured');
@@ -2870,7 +3044,16 @@ async function runAgentInteractionTurn(
     throw new Error('400 INVALID_ARGUMENT: Prompt input cannot be empty.');
   }
 
+  // If client references an existing workspace ID, verify its signed ownership token
+  if (params.environmentId && params.environmentId.trim()) {
+    const requestedEnvId = sanitizeEnvironmentId(params.environmentId);
+    if (!verifyWorkspaceToken(requestedEnvId, params.environmentToken, WORKSPACE_SIGNING_SECRET)) {
+      throw new Error('403 PERMISSION_DENIED: Invalid or missing workspace token for this session.');
+    }
+  }
+
   const { environmentId, envDir } = await ensureSandboxWorkspace(params.environmentId || '');
+  const environmentToken = createWorkspaceToken(environmentId, WORKSPACE_SIGNING_SECRET);
   const systemInstruction = buildPersonaSystemInstruction(params.persona);
 
   // Seed optional active study material into the workspace if provided
@@ -2902,6 +3085,9 @@ async function runAgentInteractionTurn(
   const maxToolRounds = 8;
 
   for (let round = 1; round <= maxToolRounds; round++) {
+    if (signal?.aborted) {
+      throw new Error('Request aborted by client');
+    }
     onEvent?.({
       type: 'status',
       message:
@@ -2925,7 +3111,8 @@ async function runAgentInteractionTurn(
           latestUsage = progress.usage;
           onEvent?.({ type: 'usage', usage: progress.usage });
         }
-      }
+      },
+      signal
     );
 
     if (roundResult.id) {
@@ -2973,11 +3160,14 @@ async function runAgentInteractionTurn(
 
     const functionResults: Array<Record<string, unknown>> = [];
     for (const call of functionCalls) {
+      if (signal?.aborted) {
+        throw new Error('Request aborted by client');
+      }
       onEvent?.({
         type: 'status',
         message: `Executing ${call.name} inside workspace ${environmentId}...`,
       });
-      const result = await executeSandboxToolCall(envDir, call.name, call.arguments);
+      const result = await executeSandboxToolCall(envDir, call.name, call.arguments, signal);
       const serialized = JSON.stringify(result.payload, null, 2);
       pushStep({
         type: 'function_result',
@@ -3015,6 +3205,7 @@ async function runAgentInteractionTurn(
   return {
     interactionId: lastInteractionId,
     environmentId,
+    environmentToken,
     model: INTERACTIONS_FREE_MODEL,
     persona: params.persona || 'general-analyst',
     outputText: outputText || 'Interaction completed cleanly.',
@@ -3024,17 +3215,25 @@ async function runAgentInteractionTurn(
   };
 }
 
-app.post('/api/interactions/agent', async (req: Request, res: Response) => {
+app.post('/api/interactions/agent', agentRateLimitMiddleware, async (req: Request, res: Response) => {
+  const parsedBody = AgentStreamRequestSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Invalid agent request.' });
+  }
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
   try {
-    const result = await runAgentInteractionTurn({
-      input: typeof req.body?.input === 'string' ? req.body.input : '',
-      previousInteractionId:
-        typeof req.body?.previousInteractionId === 'string' ? req.body.previousInteractionId : undefined,
-      environmentId: typeof req.body?.environmentId === 'string' ? req.body.environmentId : undefined,
-      enableSearch: Boolean(req.body?.enableSearch),
-      material: typeof req.body?.material === 'string' ? req.body.material : undefined,
-      persona: typeof req.body?.persona === 'string' ? (req.body.persona as AgentPersonaId) : undefined,
-    });
+    const headerToken = typeof req.headers['x-workspace-token'] === 'string' ? req.headers['x-workspace-token'] : undefined;
+    const result = await runAgentInteractionTurn(
+      {
+        ...parsedBody.data,
+        environmentToken: parsedBody.data.environmentToken || headerToken,
+      },
+      undefined,
+      abortController.signal
+    );
     return res.json(result);
   } catch (err: any) {
     const mapped = formatInteractionErrorMessage(err);
@@ -3042,38 +3241,59 @@ app.post('/api/interactions/agent', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/interactions/agent/stream', async (req: Request, res: Response) => {
+app.post('/api/interactions/agent/stream', agentRateLimitMiddleware, async (req: Request, res: Response) => {
+  const parsedBody = AgentStreamRequestSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Invalid agent stream request.' });
+  }
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
-  const sendSse = (event: Record<string, unknown>) => {
+  const abortController = new AbortController();
+  const heartbeat = setInterval(() => {
     if (!res.writableEnded) {
+      res.write(': ping\n\n');
+    }
+  }, 15_000);
+  heartbeat.unref?.();
+
+  res.on('close', () => {
+    clearInterval(heartbeat);
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  });
+
+  const sendSse = (event: Record<string, unknown>) => {
+    if (!res.writableEnded && !abortController.signal.aborted) {
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     }
   };
 
   try {
+    const headerToken = typeof req.headers['x-workspace-token'] === 'string' ? req.headers['x-workspace-token'] : undefined;
     const result = await runAgentInteractionTurn(
       {
-        input: typeof req.body?.input === 'string' ? req.body.input : '',
-        previousInteractionId:
-          typeof req.body?.previousInteractionId === 'string'
-            ? req.body.previousInteractionId
-            : undefined,
-        environmentId: typeof req.body?.environmentId === 'string' ? req.body.environmentId : undefined,
-        enableSearch: Boolean(req.body?.enableSearch),
-        material: typeof req.body?.material === 'string' ? req.body.material : undefined,
-        persona: typeof req.body?.persona === 'string' ? (req.body.persona as AgentPersonaId) : undefined,
+        ...parsedBody.data,
+        environmentToken: parsedBody.data.environmentToken || headerToken,
       },
       (progress) => {
         sendSse(progress);
-      }
+      },
+      abortController.signal
     );
     sendSse({ type: 'completed', result });
+    clearInterval(heartbeat);
     return res.end();
   } catch (err: any) {
+    clearInterval(heartbeat);
+    if (abortController.signal.aborted) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
     const mapped = formatInteractionErrorMessage(err);
     sendSse({ type: 'error', status: mapped.status, error: mapped.message });
     return res.end();
@@ -3083,6 +3303,14 @@ app.post('/api/interactions/agent/stream', async (req: Request, res: Response) =
 app.get('/api/interactions/env/:envId/files/:filename(*)', async (req: Request, res: Response) => {
   try {
     const envId = sanitizeEnvironmentId(String(req.params.envId || ''));
+    const rawToken =
+      (typeof req.query.token === 'string' ? req.query.token : undefined) ||
+      (typeof req.headers['x-workspace-token'] === 'string' ? req.headers['x-workspace-token'] : undefined);
+
+    if (!verifyWorkspaceToken(envId, rawToken, WORKSPACE_SIGNING_SECRET)) {
+      return res.status(403).json({ error: 'Valid workspace token required to access session files.' });
+    }
+
     const envDir = path.join(os.tmpdir(), `stoic-sandbox-${envId}`);
     const filename = String(req.params.filename || '');
     const resolved = resolveSandboxFilePath(envDir, filename);
@@ -3137,9 +3365,31 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Global error handler — maps oversized payloads to 413 and hides stack traces in production
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({ error: 'Request payload is too large for this endpoint.' });
+    }
+    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+    console.error('[STOIC Server Error]', isProd ? err?.message || err : err);
+    return res.status(status).json({
+      error: isProd && status >= 500 ? 'Internal server error.' : err?.message || 'Unexpected server error.',
+    });
+  });
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[STOIC Server] running on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = (signalName: string) => {
+    console.log(`[STOIC Server] received ${signalName}, closing gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

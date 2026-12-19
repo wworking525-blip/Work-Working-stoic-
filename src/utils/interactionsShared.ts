@@ -61,6 +61,7 @@ export interface InteractionUsageMetrics {
 export interface AgentSandboxRunResponse {
   interactionId: string;
   environmentId: string;
+  environmentToken?: string;
   model: string;
   persona?: AgentPersonaId;
   outputText: string;

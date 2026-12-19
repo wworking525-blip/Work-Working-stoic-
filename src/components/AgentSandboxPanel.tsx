@@ -47,6 +47,7 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
 
   const [interactionId, setInteractionId] = useState<string>('');
   const [environmentId, setEnvironmentId] = useState<string>('');
+  const [environmentToken, setEnvironmentToken] = useState<string>('');
   const [usage, setUsage] = useState<InteractionUsageMetrics | null>(null);
   const [steps, setSteps] = useState<AgentSandboxStep[]>([]);
   const [files, setFiles] = useState<SandboxFileEntry[]>([]);
@@ -55,6 +56,15 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
   const [outputText, setOutputText] = useState<string>('');
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  const buildWorkspaceFileUrl = (filename: string, download = false) => {
+    const base = `/api/interactions/env/${encodeURIComponent(environmentId)}/files/${encodeURIComponent(filename)}`;
+    const params = new URLSearchParams();
+    if (download) params.set('download', '1');
+    if (environmentToken) params.set('token', environmentToken);
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  };
 
   const handleStopStream = () => {
     abortRef.current?.abort();
@@ -69,6 +79,7 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
     abortRef.current = null;
     setInteractionId('');
     setEnvironmentId('');
+    setEnvironmentToken('');
     setUsage(null);
     setSteps([]);
     setFiles([]);
@@ -117,13 +128,17 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
     try {
       const response = await fetch('/api/interactions/agent/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(environmentToken ? { 'X-Workspace-Token': environmentToken } : {}),
+        },
         signal: controller.signal,
         body: JSON.stringify({
           input: trimmed,
           persona,
           previousInteractionId: interactionId || undefined,
           environmentId: environmentId || undefined,
+          environmentToken: environmentToken || undefined,
           enableSearch,
           material: includeMaterial && activeMaterial.trim() ? activeMaterial : undefined,
         }),
@@ -177,6 +192,9 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
       if (completedResult) {
         setInteractionId(completedResult.interactionId);
         setEnvironmentId(completedResult.environmentId);
+        if (completedResult.environmentToken) {
+          setEnvironmentToken(completedResult.environmentToken);
+        }
         setOutputText(completedResult.outputText);
         setStreamedText('');
         if (completedResult.usage) {
@@ -481,9 +499,7 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
               <div className="flex items-center gap-2">
                 {selectedFile.isBinary && (
                   <a
-                    href={`/api/interactions/env/${encodeURIComponent(
-                      environmentId
-                    )}/files/${encodeURIComponent(selectedFile.name)}`}
+                    href={buildWorkspaceFileUrl(selectedFile.name)}
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-center gap-1 px-2.5 py-1 rounded border border-[#262626] bg-[#FFFFFF] text-[#000000] text-[11px] font-bold hover:bg-[#F5F5F5]"
@@ -493,9 +509,7 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
                   </a>
                 )}
                 <a
-                  href={`/api/interactions/env/${encodeURIComponent(
-                    environmentId
-                  )}/files/${encodeURIComponent(selectedFile.name)}?download=1`}
+                  href={buildWorkspaceFileUrl(selectedFile.name, true)}
                   className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#000000] text-[#FFFFFF] text-[11px] font-bold hover:bg-[#262626]"
                 >
                   <Download className="w-3 h-3" />
@@ -525,9 +539,7 @@ export const AgentSandboxPanel: React.FC<AgentSandboxPanelProps> = ({
           {selectedFile && selectedFile.isImage && (
             <div className="bg-[#FFFFFF] p-3 rounded-lg border border-[#E5E5E5] flex flex-col items-center gap-2">
               <img
-                src={`/api/interactions/env/${encodeURIComponent(
-                  environmentId
-                )}/files/${encodeURIComponent(selectedFile.name)}`}
+                src={buildWorkspaceFileUrl(selectedFile.name)}
                 alt={selectedFile.name}
                 className="max-h-64 w-auto object-contain rounded border border-[#E5E5E5]"
               />

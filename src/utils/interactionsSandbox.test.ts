@@ -22,12 +22,15 @@ test('INTERACTIONS_FREE_MODEL enforces free-tier gemini-4-hydrogen model and pre
   assert.ok(SANDBOX_PRESET_PROMPTS.some((p) => p.prompt.includes('Hacker News')));
 });
 
-test('sanitizeEnvironmentId strips unsafe characters and generates fallback when empty', () => {
+test('sanitizeEnvironmentId strips unsafe characters and generates unique fallback IDs', () => {
   assert.equal(sanitizeEnvironmentId('env_abc-123'), 'env_abc-123');
   assert.equal(sanitizeEnvironmentId('../../bad/env!@#'), 'badenv');
-  const generated = sanitizeEnvironmentId('');
-  assert.ok(generated.startsWith('env_'));
-  assert.ok(/^[a-zA-Z0-9_-]+$/.test(generated));
+  const generatedA = sanitizeEnvironmentId('');
+  const generatedB = sanitizeEnvironmentId('');
+  assert.ok(generatedA.startsWith('env_'));
+  assert.ok(generatedA.length >= 24);
+  assert.notEqual(generatedA, generatedB);
+  assert.ok(/^[a-zA-Z0-9_-]+$/.test(generatedA));
 });
 
 test('resolveSandboxFilePath allows valid workspace paths and blocks traversal or hidden files', () => {

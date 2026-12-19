@@ -1,4 +1,5 @@
 import path from 'path';
+import crypto from 'node:crypto';
 export {
   INTERACTIONS_FREE_MODEL,
   AGENT_PERSONA_OPTIONS,
@@ -47,7 +48,7 @@ export function sanitizeEnvironmentId(rawId?: string): string {
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 48);
-  return cleaned || `env_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return cleaned || `env_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
 }
 
 /**
