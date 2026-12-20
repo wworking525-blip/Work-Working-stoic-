@@ -1,11 +1,10 @@
 import express, { Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
-import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { PDFParse } from 'pdf-parse';
+import { extractText } from 'unpdf';
 import {
   generateFirstPrinciples,
   generateSimplifiedExplanation,
@@ -810,6 +809,19 @@ app.get('/api/supabase/notes', async (req: Request, res: Response) => {
           notes: data,
         });
       }
+      if (error && (error.code === 'PGRST205' || error.code === '42P01')) {
+        const notes = userId
+          ? fallbackSupabaseNotes.filter((n) => n.user_id === userId)
+          : fallbackSupabaseNotes;
+        return res.json({
+          success: true,
+          source: 'edge-store',
+          schemaMissing: true,
+          message:
+            'Supabase table public.study_notes is not created yet. Run db/supabase_schema.sql in Supabase Dashboard -> SQL Editor.',
+          notes,
+        });
+      }
     } catch (err: any) {
       console.warn('Supabase GET /notes fallback:', err?.message);
     }
@@ -833,12 +845,11 @@ app.post('/api/supabase/notes', async (req: Request, res: Response) => {
   }
 
   const effectiveUserId = resolved.ctx?.userClaims?.id || String(userId);
-  const record = {
-    id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  const dbRecord = {
     user_id: effectiveUserId,
     title: String(title).slice(0, 200),
-    content: String(content).slice(0, 50_000),
-    system_tag: String(systemTag),
+    content: String(content).slice(0, 100_000),
+    system_tag: String(systemTag).slice(0, 80),
     updated_at: new Date().toISOString(),
   };
 
@@ -848,7 +859,7 @@ app.post('/api/supabase/notes', async (req: Request, res: Response) => {
         resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
       const { data, error } = await client
         .from('study_notes')
-        .insert(record)
+        .insert(dbRecord)
         .select()
         .single();
       if (!error && data) {
@@ -859,11 +870,31 @@ app.post('/api/supabase/notes', async (req: Request, res: Response) => {
           note: data,
         });
       }
+      if (error && (error.code === 'PGRST205' || error.code === '42P01')) {
+        const record = {
+          id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ...dbRecord,
+        };
+        fallbackSupabaseNotes.unshift(record);
+        if (fallbackSupabaseNotes.length > 200) fallbackSupabaseNotes.pop();
+        return res.json({
+          success: true,
+          source: 'edge-store',
+          schemaMissing: true,
+          message:
+            'Supabase table public.study_notes is not created yet. Run db/supabase_schema.sql in Supabase Dashboard -> SQL Editor.',
+          note: record,
+        });
+      }
     } catch (err: any) {
       console.warn('Supabase POST /notes fallback:', err?.message);
     }
   }
 
+  const record = {
+    id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    ...dbRecord,
+  };
   fallbackSupabaseNotes.unshift(record);
   if (fallbackSupabaseNotes.length > 200) fallbackSupabaseNotes.pop();
   return res.json({ success: true, source: 'edge-store', note: record });
@@ -897,6 +928,19 @@ app.get('/api/supabase/progress', async (req: Request, res: Response) => {
           progress: data,
         });
       }
+      if (error && (error.code === 'PGRST205' || error.code === '42P01')) {
+        const progress = userId
+          ? fallbackSupabaseProgress.filter((p) => p.user_id === userId)
+          : fallbackSupabaseProgress;
+        return res.json({
+          success: true,
+          source: 'edge-store',
+          schemaMissing: true,
+          message:
+            'Supabase table public.study_progress is not created yet. Run db/supabase_schema.sql in Supabase Dashboard -> SQL Editor.',
+          progress,
+        });
+      }
     } catch (err: any) {
       console.warn('Supabase GET /progress fallback:', err?.message);
     }
@@ -920,12 +964,11 @@ app.post('/api/supabase/progress', async (req: Request, res: Response) => {
   }
 
   const effectiveUserId = resolved.ctx?.userClaims?.id || String(userId);
-  const record = {
-    id: `prog-${Date.now()}`,
+  const dbRecord = {
     user_id: effectiveUserId,
-    topic: String(topic),
-    score: Number(score),
-    total_questions: Number(totalQuestions || 10),
+    topic: String(topic).slice(0, 160),
+    score: Math.max(0, Math.round(Number(score))),
+    total_questions: Math.max(1, Math.round(Number(totalQuestions || 10))),
     recorded_at: new Date().toISOString(),
   };
 
@@ -935,7 +978,7 @@ app.post('/api/supabase/progress', async (req: Request, res: Response) => {
         resolved.ctx.authMode === 'user' ? resolved.ctx.supabase : resolved.ctx.supabaseAdmin;
       const { data, error } = await client
         .from('study_progress')
-        .insert(record)
+        .insert(dbRecord)
         .select()
         .single();
       if (!error && data) {
@@ -946,11 +989,31 @@ app.post('/api/supabase/progress', async (req: Request, res: Response) => {
           entry: data,
         });
       }
+      if (error && (error.code === 'PGRST205' || error.code === '42P01')) {
+        const record = {
+          id: `prog-${Date.now()}`,
+          ...dbRecord,
+        };
+        fallbackSupabaseProgress.unshift(record);
+        if (fallbackSupabaseProgress.length > 200) fallbackSupabaseProgress.pop();
+        return res.json({
+          success: true,
+          source: 'edge-store',
+          schemaMissing: true,
+          message:
+            'Supabase table public.study_progress is not created yet. Run db/supabase_schema.sql in Supabase Dashboard -> SQL Editor.',
+          entry: record,
+        });
+      }
     } catch (err: any) {
       console.warn('Supabase POST /progress fallback:', err?.message);
     }
   }
 
+  const record = {
+    id: `prog-${Date.now()}`,
+    ...dbRecord,
+  };
   fallbackSupabaseProgress.unshift(record);
   if (fallbackSupabaseProgress.length > 200) fallbackSupabaseProgress.pop();
   return res.json({ success: true, source: 'edge-store', entry: record });
@@ -1007,7 +1070,7 @@ app.get('/api/cloudflare/health', (req: Request, res: Response) => {
 });
 
 app.get('/api/cloudflare/r2/asset-url', (req: Request, res: Response) => {
-  const assetPath = String(req.query.path || '/models/muscles.glb');
+  const assetPath = String(req.query.path || '/models/muscular.glb');
   const cf = getCloudflareConfig();
   const resolvedUrl = resolveCloudflareAssetUrl(assetPath, cf.r2PublicUrl);
   res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -1132,18 +1195,11 @@ app.post('/api/pdf/extract-text', async (req: Request, res: Response) => {
     let totalPages = 1;
 
     try {
-      const parser = new PDFParse({ data: buffer, verbosity: 0 } as any);
-      if (typeof (parser as any).getText === 'function') {
-        const textResult = await (parser as any).getText();
-        extractedText = textResult?.text || '';
-        totalPages = textResult?.total || textResult?.pages?.length || 1;
-      } else if (typeof (parser as any).parse === 'function') {
-        const parsed = await (parser as any).parse(buffer);
-        extractedText = parsed.text || '';
-        totalPages = parsed.pages?.length || parsed.numpages || 1;
-      }
+      const parsed = await extractText(new Uint8Array(buffer), { mergePages: true });
+      extractedText = Array.isArray(parsed.text) ? parsed.text.join('\n\n') : String(parsed.text || '');
+      totalPages = parsed.totalPages || 1;
     } catch (parseErr: any) {
-      console.warn('PDFParse primary method failed, trying secondary fallback:', parseErr?.message);
+      console.warn('unpdf extraction failed:', parseErr?.message);
     }
 
     extractedText = extractedText
@@ -3346,22 +3402,24 @@ app.get('/api/interactions/env/:envId/files/:filename(*)', async (req: Request, 
 async function startServer() {
   // Static asset serving with aggressive edge caching for 3D GLB models, Draco decoders, and dictionaries
   const immutableStaticOpts = { maxAge: '7d', etag: true, immutable: true };
-  app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d', etag: true }));
-  app.use('/models', express.static(path.join(__dirname, 'public/models'), immutableStaticOpts));
-  app.use('/draco', express.static(path.join(__dirname, 'public/draco'), immutableStaticOpts));
-  app.use('/data', express.static(path.join(__dirname, 'public/data'), immutableStaticOpts));
-  app.use('/assets', express.static(path.join(__dirname, 'public/assets'), immutableStaticOpts));
+  const staticRoot = path.join(__dirname, isProd ? 'dist' : 'public');
+  app.use('/models', express.static(path.join(staticRoot, 'models'), immutableStaticOpts));
+  app.use('/draco', express.static(path.join(staticRoot, 'draco'), immutableStaticOpts));
+  app.use('/data', express.static(path.join(staticRoot, 'data'), immutableStaticOpts));
+  app.use('/assets', express.static(path.join(staticRoot, 'assets'), immutableStaticOpts));
 
   if (!isProd) {
+    app.use(express.static(staticRoot, { maxAge: '1d', etag: true }));
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
+    app.use(express.static(staticRoot, { maxAge: '1d', etag: true }));
     app.get('*', (req: Request, res: Response) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      res.sendFile(path.join(staticRoot, 'index.html'));
     });
   }
 

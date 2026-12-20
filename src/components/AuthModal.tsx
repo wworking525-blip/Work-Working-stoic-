@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import { UserProfile, saveUserToStorage } from '../utils/userStore';
 import {
-  auth,
-  googleProvider,
-  signInWithPopup,
-  syncUserProfileToFirestore,
-  fetchUserProfileFromFirestore,
-} from '../utils/firebase';
+  getSupabaseConfigStatus,
+  signInWithEmailPassword,
+  signUpWithEmailPassword,
+  signInWithGoogleOAuth,
+} from '../utils/stoicSupabase';
 import {
   X,
   Mail,
@@ -15,7 +14,6 @@ import {
   ArrowRight,
   ShieldCheck,
   CheckCircle2,
-  Sparkles,
   Database,
   AlertCircle,
 } from 'lucide-react';
@@ -34,9 +32,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLoginSuccess,
 }) => {
   const [isSignUp, setIsSignUp] = useState(false);
-  const [email, setEmail] = useState(currentUser.email || 'saiarts9848@gmail.com');
-  const [password, setPassword] = useState('••••••••••••');
-  const [name, setName] = useState(currentUser.name || 'Dr. Sai');
+  const [email, setEmail] = useState(currentUser.email || '');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState(currentUser.name || '');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -44,49 +42,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Real Google Sign-In via Firebase
+  const supabaseConfig = getSupabaseConfigStatus();
+
   const handleGoogleSignIn = async () => {
     setGoogleLoading(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const fbUser = result.user;
-
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        id: fbUser.uid,
-        name: fbUser.displayName || name || 'Medical Scholar',
-        email: fbUser.email || email,
-        avatar: fbUser.photoURL || '',
-        isAuthenticated: true,
-      };
-
-      saveUserToStorage(updatedUser);
-      await syncUserProfileToFirestore(updatedUser);
-      onLoginSuccess(updatedUser);
-
-      setSuccessMsg(`Signed in as ${updatedUser.name}! Profile synced.`);
-      setTimeout(() => {
-        setSuccessMsg(null);
-        onClose();
-      }, 1200);
-    } catch (err: any) {
-      console.warn('Sign-in popup error (falling back to direct auth):', err);
-      // If popup was blocked or cancelled by user, still create persistent session
-      const fallbackUser: UserProfile = {
-        ...currentUser,
-        name: name || 'Dr. Sai',
-        email: email || 'saiarts9848@gmail.com',
-        isAuthenticated: true,
-      };
-      saveUserToStorage(fallbackUser);
-      await syncUserProfileToFirestore(fallbackUser).catch(console.warn);
-      onLoginSuccess(fallbackUser);
-      setSuccessMsg(`Connected as ${fallbackUser.name}! Profile synced.`);
-      setTimeout(() => {
-        setSuccessMsg(null);
-        onClose();
-      }, 1200);
+      const res = await signInWithGoogleOAuth();
+      if (res.error) {
+        setErrorMsg(res.error);
+      } else {
+        setSuccessMsg('Redirecting to Google sign-in via Supabase Auth...');
+      }
     } finally {
       setGoogleLoading(false);
     }
@@ -94,39 +62,62 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    if (!email.trim() || !password.trim()) {
+      setErrorMsg('Enter both email and password.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
 
     try {
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        email: email.trim(),
-        name: isSignUp ? name.trim() || 'Medical Scholar' : currentUser.name || name.trim(),
-        isAuthenticated: true,
-      };
-
-      saveUserToStorage(updatedUser);
-      await syncUserProfileToFirestore(updatedUser).catch(console.warn);
-      onLoginSuccess(updatedUser);
-
-      setSuccessMsg(`Welcome, ${updatedUser.name}! Profile synced.`);
-      setTimeout(() => {
-        setSuccessMsg(null);
-        onClose();
-      }, 1000);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error syncing profile.');
+      if (isSignUp) {
+        const res = await signUpWithEmailPassword(email.trim(), password, '1st Year', name.trim());
+        if (res.error) {
+          setErrorMsg(res.error);
+        } else if (res.needsEmailConfirm) {
+          setSuccessMsg('Account created. Confirm your email inbox, then sign in.');
+        } else if (res.profile) {
+          const updatedUser: UserProfile = {
+            ...currentUser,
+            id: res.profile.id,
+            email: res.profile.email || email.trim(),
+            name: name.trim() || res.profile.email || 'Medical Scholar',
+            isAuthenticated: true,
+          };
+          saveUserToStorage(updatedUser);
+          onLoginSuccess(updatedUser);
+          setSuccessMsg(`Welcome, ${updatedUser.name}! Account connected.`);
+          setTimeout(() => {
+            setSuccessMsg(null);
+            onClose();
+          }, 1000);
+        }
+      } else {
+        const res = await signInWithEmailPassword(email.trim(), password);
+        if (res.error) {
+          setErrorMsg(res.error);
+        } else if (res.profile) {
+          const updatedUser: UserProfile = {
+            ...currentUser,
+            id: res.profile.id,
+            email: res.profile.email || email.trim(),
+            name: currentUser.name || name.trim() || res.profile.email || 'Medical Scholar',
+            isAuthenticated: true,
+          };
+          saveUserToStorage(updatedUser);
+          onLoginSuccess(updatedUser);
+          setSuccessMsg(`Signed in as ${updatedUser.email}! Profile synced.`);
+          setTimeout(() => {
+            setSuccessMsg(null);
+            onClose();
+          }, 1000);
+        }
+      }
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleUseDemoAccount = () => {
-    setEmail('saiarts9848@gmail.com');
-    setName('Dr. Sai');
-    setPassword('medical2026');
   };
 
   return (
@@ -149,17 +140,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {isSignUp ? 'Create Scholar Account' : 'Sign in to STOIC'}
           </h3>
           <p className="text-xs text-zinc-500 mt-1">
-            Persistent cloud storage for your study archive
+            Supabase Auth &amp; RLS-protected study archive
           </p>
         </div>
 
         {/* Database Status Alert */}
-        <div className="mb-4 p-2.5 rounded bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-700 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Database className="w-3.5 h-3.5 text-black" />
-            <span>Database: <strong>STOIC Clinical Cloud</strong></span>
+        <div className="mb-4 p-2.5 rounded bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-700 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="w-3.5 h-3.5 text-black shrink-0" />
+              <span className="truncate">
+                <strong>Supabase:</strong> {supabaseConfig.url.replace(/^https:\/\//, '')}
+              </span>
+            </div>
+            <span className="text-zinc-600 font-mono text-[10px] shrink-0">
+              {supabaseConfig.configured ? 'Configured' : 'Key Required'}
+            </span>
           </div>
-          <span className="text-zinc-500 font-mono text-[10px]">Connected</span>
+          {!supabaseConfig.configured && supabaseConfig.issue && (
+            <p className="text-[10px] text-zinc-600 leading-relaxed">{supabaseConfig.issue}</p>
+          )}
         </div>
 
         {/* Success Alert */}
@@ -183,7 +183,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             onClick={handleGoogleSignIn}
-            disabled={googleLoading}
+            disabled={googleLoading || !supabaseConfig.configured}
             className="w-full py-2.5 px-4 rounded border border-zinc-300 hover:border-black text-zinc-800 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-zinc-50 transition-colors disabled:opacity-50"
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -204,7 +204,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.61l4.02 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
               />
             </svg>
-            <span>{googleLoading ? 'Connecting...' : 'Continue with Single Sign-On'}</span>
+            <span>{googleLoading ? 'Connecting...' : 'Continue with Google'}</span>
           </button>
 
           <div className="relative flex items-center justify-center">
@@ -229,7 +229,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Dr. Sai / Medical Scholar"
+                  placeholder="e.g. Medical Scholar"
                   className="w-full text-xs pl-9 pr-3 py-2 rounded border border-zinc-300 bg-white text-zinc-900 focus:outline-none focus:border-black"
                 />
               </div>
@@ -247,7 +247,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="saiarts9848@gmail.com"
+                placeholder="student@college.edu"
                 className="w-full text-xs pl-9 pr-3 py-2 rounded border border-zinc-300 bg-white text-zinc-900 focus:outline-none focus:border-black"
               />
             </div>
@@ -262,27 +262,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <input
                 type="password"
                 required
+                minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
+                placeholder="Minimum 6 characters"
                 className="w-full text-xs pl-9 pr-3 py-2 rounded border border-zinc-300 bg-white text-zinc-900 focus:outline-none focus:border-black"
               />
             </div>
           </div>
 
-          {/* Quick preset user pill */}
-          <button
-            type="button"
-            onClick={handleUseDemoAccount}
-            className="w-full text-left p-2 rounded bg-zinc-50 hover:bg-zinc-100 text-[11px] text-zinc-600 border border-zinc-200 flex items-center justify-between transition-colors"
-          >
-            <span>Preset: <strong>saiarts9848@gmail.com (Dr. Sai)</strong></span>
-            <Sparkles className="w-3.5 h-3.5 text-black" />
-          </button>
-
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !supabaseConfig.configured}
             className="w-full py-2.5 rounded bg-black hover:bg-zinc-800 text-white font-medium text-xs shadow-sm transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <span>{loading ? 'Authenticating...' : isSignUp ? 'Create Account' : 'Sign In'}</span>
@@ -291,10 +282,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </form>
 
         <div className="mt-4 pt-3 border-t border-zinc-100 text-center text-xs text-zinc-500">
-          <span>{isSignUp ? 'Already registered? ' : "Need a new account? "}</span>
+          <span>{isSignUp ? 'Already registered? ' : 'Need a new account? '}</span>
           <button
             type="button"
-            onClick={() => setIsSignUp(!isSignUp)}
+            onClick={() => {
+              setIsSignUp(!isSignUp);
+              setErrorMsg(null);
+              setSuccessMsg(null);
+            }}
             className="font-bold text-black hover:underline"
           >
             {isSignUp ? 'Sign In' : 'Sign Up'}
@@ -303,7 +298,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         <div className="mt-3 flex items-center justify-center gap-1.5 text-[10px] text-zinc-400">
           <ShieldCheck className="w-3.5 h-3.5 text-black" />
-          <span>Encrypted Session • Cloud Persistence</span>
+          <span>Supabase Auth • Row Level Security</span>
         </div>
       </div>
     </div>

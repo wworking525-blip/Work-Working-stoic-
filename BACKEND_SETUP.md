@@ -4,72 +4,38 @@ This document contains the complete Supabase PostgreSQL schema, Row Level Securi
 
 ---
 
-## 1. Environment Variables (Frontend Client)
+## 1. Environment Variables (Frontend Client & Backend Server)
 
-Configure these public client environment variables in `.env` (or your Vercel project settings):
+Configure these environment variables in `.env` (or your hosting provider's Secrets):
 
 ```env
-VITE_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"
-VITE_SUPABASE_ANON_KEY="YOUR_SUPABASE_ANON_KEY"
+VITE_SUPABASE_URL="https://huhzxxftqnuxjzskxkff.supabase.co"
+VITE_SUPABASE_ANON_KEY="sb_publishable_YOUR_REAL_KEY_HERE"
+
+# Server-side Express routes (/api/supabase/*)
+SUPABASE_URL="https://huhzxxftqnuxjzskxkff.supabase.co"
+SUPABASE_PUBLISHABLE_KEY="sb_publishable_YOUR_REAL_KEY_HERE"
+SUPABASE_SECRET_KEY="sb_secret_YOUR_SECRET_KEY_HERE"
+SUPABASE_JWKS_URL="https://huhzxxftqnuxjzskxkff.supabase.co/auth/v1/.well-known/jwks.json"
+
 VITE_RAZORPAY_1ST_YEAR_URL="https://rzp.io/l/YOUR_1ST_YEAR_PRO_LINK"
 VITE_RAZORPAY_ALL_ACCESS_URL="https://rzp.io/l/YOUR_ALL_ACCESS_LINK"
 ```
+
+> Copy your real **Publishable/Anon Key** (`sb_publishable_...` or legacy `eyJ...` JWT) from **Supabase Dashboard -> Project Settings -> API** (do **not** paste the 20-character project ref ID `huhzxxftqnuxjzskxkff` into the key field).
 
 ---
 
 ## 2. Supabase SQL Schema & Row Level Security
 
-Run this in **Supabase Dashboard -> SQL Editor**:
+Run the complete idempotent script in [`db/supabase_schema.sql`](db/supabase_schema.sql) inside **Supabase Dashboard -> SQL Editor -> New Query**.
 
-```sql
--- Run this in Supabase Dashboard -> SQL Editor:
-create table public.profiles (
-  id uuid references auth.users on delete cascade primary key,
-  email text,
-  year_of_study text default '1st Year',
-  subscription_tier text default 'free', -- 'free', '1st_year_pro', 'all_access'
-  subscription_expires_at timestamptz,
-  created_at timestamptz default now()
-);
-
-create or replace function public.handle_new_user()
-returns trigger as $$
-begin
-  insert into public.profiles (id, email)
-  values (new.id, new.email);
-  return new;
-end;
-$$ language plpgsql security definer;
-
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute procedure public.handle_new_user();
-
-create table public.question_bank (
-  id uuid default gen_random_uuid() primary key,
-  year_tag text not null,
-  subject text not null,
-  question_text text not null,
-  options jsonb not null,
-  correct_index int not null,
-  explanation text,
-  times_attempted int default 0,
-  times_wrong int default 0,
-  created_at timestamptz default now()
-);
-
-alter table public.profiles enable row level security;
-alter table public.question_bank enable row level security;
-
-create policy "Users can view own profile" on public.profiles
-  for select using (auth.uid() = id);
-
-create policy "Anyone logged in can read questions" on public.question_bank
-  for select using (auth.role() = 'authenticated');
-
-create policy "Users can contribute new parsed questions" on public.question_bank
-  for insert with check (auth.role() = 'authenticated');
-```
+It creates and secures all 5 tables with strict Row Level Security (RLS):
+- `public.profiles` (1:1 with `auth.users`, auto-created via trigger; `subscription_tier` protected from client self-upgrades)
+- `public.study_notes` (owner-only CRUD)
+- `public.study_progress` (owner-only quiz score tracking)
+- `public.question_bank` (shared read for signed-in users, author-only edit/delete, atomic `record_question_attempt` RPC)
+- `public.tutor_history` (owner-only tutor logs)
 
 ---
 

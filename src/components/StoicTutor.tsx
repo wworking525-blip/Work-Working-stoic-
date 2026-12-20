@@ -46,6 +46,7 @@ import {
 import { extractTextFromFile } from '../utils/fileExtractor';
 import { VisualVideoPlayer } from './VisualVideoPlayer';
 import { generateVisualStoryboard, VideoStoryboard } from '../utils/videoExplanationEngine';
+import { saveStudyNote, saveTutorHistoryEntry } from '../utils/stoicSupabase';
 import {
   REDDIT_STUDENT_MNEMONICS,
   searchCommunityMnemonics,
@@ -224,6 +225,12 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
           }).catch(() => {
             // Silent ignore when fully offline
           });
+          // Persist uploaded study material to Supabase study_notes when signed in
+          void saveStudyNote({
+            title: fileName.replace(/\.[^.]+$/, ''),
+            content: extractedText,
+            systemTag: sourceName.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 80) || 'general',
+          });
         }
       }
 
@@ -289,6 +296,12 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
     try {
       const localResult = answerGroundedQuestionLocally(material, question.trim());
       setQaResult(localResult);
+      void saveTutorHistoryEntry({
+        mode: 'qa',
+        systemTag: sourceName.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 80) || 'general',
+        promptText: question.trim(),
+        responseText: localResult.answer,
+      });
     } catch (err: any) {
       setError(err?.message || 'Error generating grounded answer.');
     } finally {
@@ -334,6 +347,12 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
           ? generateSimplifiedExplanation(enrichedMaterial, topic)
           : generatePodcastScript(enrichedMaterial, topic);
       setTextOutput(result);
+      void saveTutorHistoryEntry({
+        mode: targetMode,
+        systemTag: sourceName.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 80) || 'general',
+        promptText: topic,
+        responseText: result,
+      });
     } catch (err: any) {
       setError(err?.message || 'Error generating explanation.');
     } finally {

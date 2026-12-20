@@ -120,9 +120,15 @@ export interface ResolvedSupabaseConfig {
 export function resolveSupabaseConfig(
   env: Record<string, string | undefined>
 ): ResolvedSupabaseConfig {
-  const url = normalizeBaseUrl(env.SUPABASE_URL);
+  const rawUrl = normalizeBaseUrl(env.SUPABASE_URL);
+  const url = /^[a-z0-9]{20}$/i.test(rawUrl)
+    ? `https://${rawUrl.toLowerCase()}.supabase.co`
+    : rawUrl;
   const secretKey = (env.SUPABASE_SECRET_KEY || '').trim();
-  const publishableKey = (env.SUPABASE_PUBLISHABLE_KEY || '').trim();
+  const rawPublishableKey = (env.SUPABASE_PUBLISHABLE_KEY || '').trim();
+  const publishableIsRefOrSecret =
+    /^[a-z0-9]{20}$/i.test(rawPublishableKey) || rawPublishableKey.startsWith('sb_secret_');
+  const publishableKey = publishableIsRefOrSecret ? '' : rawPublishableKey;
   const key = secretKey || publishableKey;
   const bucket = (env.SUPABASE_STORAGE_BUCKET || 'stoic-study-assets').trim();
   const jwksUrl =

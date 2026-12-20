@@ -7,6 +7,7 @@ import { ANATOMICAL_SYSTEMS, AnatomySystem } from './utils/anatomyData';
 import { ShieldCheck } from 'lucide-react';
 import {
   type StoicProfile,
+  createGuestProfile,
   loadCachedProfile,
   resolveEffectiveTier,
   loadCachedQuestionBank,
@@ -18,6 +19,7 @@ import {
 import {
   fetchAndCacheProfile,
   syncOfflineQuestionBank,
+  subscribeToAuthChanges,
 } from './utils/stoicSupabase';
 
 const AnatomyExplorer = lazy(() =>
@@ -63,6 +65,7 @@ export default function App() {
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [schemaSetupNotice, setSchemaSetupNotice] = useState<string | null>(null);
 
   const effectiveTier = resolveEffectiveTier(profile);
 
@@ -88,7 +91,20 @@ export default function App() {
       const bankRes = await syncOfflineQuestionBank();
       setCachedBankCount(bankRes.totalBankCount);
       setPendingSyncCount(getPendingSyncCount());
-      setSyncStatus(bankRes.status === 'synced' || profRes.source === 'supabase' ? 'synced' : 'offline-ready');
+
+      if (profRes.schemaMissing || bankRes.status === 'schema-missing') {
+        setSchemaSetupNotice(
+          profRes.error ||
+            bankRes.message ||
+            'Supabase tables are not created yet. Run db/supabase_schema.sql in Supabase Dashboard -> SQL Editor.'
+        );
+        setSyncStatus('offline-ready');
+      } else {
+        setSchemaSetupNotice(null);
+        setSyncStatus(
+          bankRes.status === 'synced' || profRes.source === 'supabase' ? 'synced' : 'offline-ready'
+        );
+      }
     } catch {
       setSyncStatus('offline-ready');
     }
@@ -96,6 +112,15 @@ export default function App() {
 
   useEffect(() => {
     void performFullSync();
+
+    const unsubscribeAuth = subscribeToAuthChanges((session) => {
+      if (session?.user) {
+        void performFullSync();
+      } else {
+        setProfile(createGuestProfile());
+        setSyncStatus('offline-ready');
+      }
+    });
 
     const handleOnline = () => {
       setIsOnline(true);
@@ -109,6 +134,7 @@ export default function App() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      unsubscribeAuth();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -177,6 +203,21 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {schemaSetupNotice && (
+          <div className="mb-5 p-3.5 rounded-lg border border-[#333333] bg-[#121212] text-[#FFFFFF] text-xs flex items-start justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="font-bold">Supabase Setup Pending</div>
+              <p className="text-[#CCCCCC] leading-relaxed">{schemaSetupNotice}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSchemaSetupNotice(null)}
+              className="px-2.5 py-1 rounded border border-[#333333] text-[11px] text-[#CCCCCC] hover:text-[#FFFFFF] hover:border-[#FFFFFF] shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className={activeTab === 'front' ? 'block' : 'hidden'}>
           <FrontHub
             onNavigate={setActiveTab}
@@ -281,6 +322,7 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         profile={profile}
         effectiveTier={effectiveTier}
+        schemaSetupNotice={schemaSetupNotice}
         onProfileChange={(nextProfile) => {
           setProfile(nextProfile);
           void performFullSync();

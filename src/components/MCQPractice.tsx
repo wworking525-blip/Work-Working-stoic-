@@ -33,6 +33,11 @@ import {
   isProTier,
   FREE_DAILY_UPLOAD_LIMIT,
 } from '../utils/stoicOfflineStore';
+import {
+  recordQuestionAttemptRemote,
+  saveStudyProgress,
+  syncOfflineQuestionBank,
+} from '../utils/stoicSupabase';
 
 export interface MCQItem {
   id?: string;
@@ -89,6 +94,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
   const [analyticsTick, setAnalyticsTick] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const savedQuizSetRef = useRef<string | null>(null);
 
   const isPro = isProTier(effectiveTier);
   const quotaState = useMemo(() => {
@@ -180,6 +186,10 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
           synced: false,
         }));
         queueOfflineQuestions(rowsToQueue);
+        void syncOfflineQuestionBank().then(() => {
+          setAnalyticsTick((t) => t + 1);
+          onOfflineDataChanged?.();
+        });
         setAnalyticsTick((t) => t + 1);
         onOfflineDataChanged?.();
       }
@@ -280,10 +290,11 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
   };
 
   const handleSelectOption = (originalIndex: number, optIdx: number, q: MCQItem) => {
-    setUserAnswers((prev) => ({
-      ...prev,
+    const nextAnswers = {
+      ...userAnswers,
       [originalIndex]: optIdx,
-    }));
+    };
+    setUserAnswers(nextAnswers);
 
     const isWrong = optIdx !== q.answer;
     recordLocalMcqAttempt({
@@ -295,6 +306,30 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
       yearTag,
       isWrong,
     });
+    if (q.id && !q.id.startsWith('local-')) {
+      void recordQuestionAttemptRemote(q.id, isWrong);
+    }
+
+    const total = questions.length;
+    const answeredNow = Object.keys(nextAnswers).length;
+    if (total > 0 && answeredNow === total) {
+      const setSignature = `${activeSourceName}:${total}:${questions[0]?.id || ''}`;
+      if (savedQuizSetRef.current !== setSignature) {
+        savedQuizSetRef.current = setSignature;
+        const scoreNow = questions.reduce(
+          (acc, item, idx) => (nextAnswers[idx] === item.answer ? acc + 1 : acc),
+          0
+        );
+        void saveStudyProgress({
+          topic:
+            activeSourceName.replace(/^(Pre-loaded:|System Note:|Preset:)\s*/i, '').slice(0, 120) ||
+            'General Anatomy',
+          score: scoreNow,
+          totalQuestions: total,
+        });
+      }
+    }
+
     setAnalyticsTick((t) => t + 1);
     onOfflineDataChanged?.();
   };
