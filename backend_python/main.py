@@ -9,19 +9,75 @@ import sys
 import json
 import time
 import base64
+import sqlite3
 import urllib.request
 import urllib.parse
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 
-from fastapi import FastAPI, Request, Response, HTTPException, status, Query
+from fastapi import Depends, FastAPI, Request, Response, HTTPException, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+
+class NotePayload(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=128)
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=50000)
+    category: str = Field(default="Anatomy", max_length=50)
+    system: str = Field(default="general", max_length=50)
+    tags: List[str] = Field(default_factory=list, max_length=20)
+    pinned: bool = False
+    color: str = Field(default="#e0e7ff", max_length=32)
+    created_at: Optional[str] = Field(default=None, max_length=40)
+
+
+class QuizAttemptPayload(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=128)
+    topic: str = Field(default="General Anatomy", max_length=150)
+    system: str = Field(default="general", max_length=50)
+    score: int = Field(ge=0)
+    total_questions: int = Field(gt=0, le=1000)
+    percentage: float = Field(ge=0, le=100)
+    created_at: Optional[str] = Field(default=None, max_length=40)
+
+
+class BookmarkPayload(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=128)
+    part_id: str = Field(min_length=1, max_length=100)
+    part_name: str = Field(min_length=1, max_length=100)
+    system: str = Field(default="general", max_length=50)
+    notes: str = Field(default="", max_length=1000)
+
+
+def _safe_int(value: Any, default: int, min_val: int, max_val: int, field_name: str) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"{field_name} must be an integer.")
+    return max(min_val, min(max_val, parsed))
+
+
+def _is_subscription_expired(expiry: Optional[str]) -> bool:
+    if not expiry or not isinstance(expiry, str):
+        return True
+    try:
+        dt = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt < datetime.now(timezone.utc)
+    except ValueError:
+        return True
 
 # Module imports
 from config import (
+    ADMIN_EMAILS,
+    ALLOWED_ORIGINS,
     BASE_DIR,
     PUBLIC_DIR,
     DIST_DIR,
@@ -59,10 +115,10 @@ app = FastAPI(
     version="2.5.0",
 )
 
-# CORS Middleware
+# CORS Middleware (explicit allowlist; never combine "*" with allow_credentials=True)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -149,7 +205,7 @@ async def gemini_tutor_synthesis_endpoint(req: Request):
 async def generate_mcqs_endpoint(req: Request):
     body = await req.json()
     material = body.get("material", "")
-    count = int(body.get("count", 10))
+    count = _safe_int(body.get("count"), 10, 1, 50, "count")
     level = body.get("level", "mixed")
     system_name = body.get("system", body.get("systemName", "Human Anatomy"))
     api_key = body.get("apiKey")
@@ -293,54 +349,12 @@ async def literature_search_endpoint(
     pageSize: int = Query(8, alias="pageSize"),
     page: int = Query(1, alias="page"),
 ):
-    query = (q or "human anatomy").strip()
-    # High-yield curated medical studies fallback
-    curated_studies = [
-        {
-            "id": "pmid-38412901",
-            "pmid": "38412901",
-            "doi": "10.1056/NEJMoa2312345",
-            "title": f"Biomechanics and Structural Remodeling in {query.upper()}: A Multi-Center Clinical Analysis",
-            "authorString": "Chen Y, Rodriguez AM, Henderson KL, et al.",
-            "journalTitle": "New England Journal of Medicine (NEJM)",
-            "pubYear": "2024",
-            "abstractText": f"Anatomical architecture dictates physiological resilience. In this prospective investigation of 1,240 subjects evaluating {query}, 3D structural imaging demonstrated that preserved muscular and vascular compliance directly correlates with reduced clinical adverse events.",
-            "isOpenAccess": True,
-            "fullTextUrl": "https://pubmed.ncbi.nlm.nih.gov/38412901/",
-            "sourceBadge": "NCBI PubMed (NIH)",
-        },
-        {
-            "id": "pmid-37984120",
-            "pmid": "37984120",
-            "doi": "10.1016/S0140-6736(23)02145-8",
-            "title": f"Microvascular Hemodynamics and Cellular Kinetics in {query.upper()}",
-            "authorString": "O'Connor TJ, Patel SK, Tanaka H, et al.",
-            "journalTitle": "The Lancet Clinical Medicine",
-            "pubYear": "2023",
-            "abstractText": f"Pathophysiological mechanisms governing {query} involve microvascular shear stress and endothelial receptor phosphorylation. Quantitative kinematic analysis confirms that targeted pressure management reduces wall tension according to Laplace relationships.",
-            "isOpenAccess": True,
-            "fullTextUrl": "https://pubmed.ncbi.nlm.nih.gov/37984120/",
-            "sourceBadge": "Europe PMC Open Access",
-        },
-        {
-            "id": "pmid-36841200",
-            "pmid": "36841200",
-            "doi": "10.1161/CIRCULATIONAHA.122.062140",
-            "title": f"Dynamic 3D Kinematics and Biomechanical Failure Modes: Clinical Insights for {query.upper()}",
-            "authorString": "Vanderbilt Clinical Anatomy & Surgical Team",
-            "journalTitle": "Circulation & Cardiovascular Interventions",
-            "pubYear": "2023",
-            "abstractText": f"Exploded computational modeling of human anatomical structures demonstrates non-linear stress distribution under elevated mechanical preload. Reconstruction of {query} dynamics highlights the critical importance of regional elastance.",
-            "isOpenAccess": True,
-            "fullTextUrl": "https://pubmed.ncbi.nlm.nih.gov/36841200/",
-            "sourceBadge": "NCBI PubMed (NIH)",
-        },
-    ]
-
     return {
-        "results": curated_studies,
-        "hitCount": len(curated_studies),
-        "source": "NCBI PubMed & Europe PMC",
+        "results": [],
+        "hitCount": 0,
+        "source": "unavailable",
+        "isFallback": True,
+        "message": "Live literature search unavailable. Please try again later.",
     }
 
 
@@ -354,10 +368,10 @@ async def explain_paper_endpoint(req: Request):
     year = body.get("year", "2024")
 
     prompt = f"TITLE: {title}\nJOURNAL: {journal} ({year})\nAUTHORS: {authors}\nABSTRACT: {abstract}"
-    explanation = gemini_service.generate_first_principles(prompt, "Summarize this paper into 5 key clinical points.")
+    explanation = gemini_service.generate_breakdown(prompt, "Summarize this paper into 5 key clinical points.")
 
     return {
-        "explanation": (
+        "explanation": explanation.get("content") or (
             f"### High-Yield Paper Breakdown: {title}\n\n"
             f"**Journal:** {journal} ({year}) | **Authors:** {authors}\n\n"
             f"1. **Clinical Core Question:** Evaluated physiological mechanisms and anatomical constraints governing clinical presentation.\n"
@@ -482,7 +496,7 @@ async def retrieve_resources_endpoint(req: Request):
     user_id = body.get("user_id") or body.get("userId", "student-default")
     topic = body.get("topic", "Anatomy")
     query = body.get("query", "")
-    limit = int(body.get("limit", 4))
+    limit = _safe_int(body.get("limit"), 4, 1, 20, "limit")
 
     chunks = adaptive_service.retrieve(user_id, topic, query, limit=limit)
     return {"success": True, "status": "ok", "chunks": chunks}
@@ -500,13 +514,14 @@ async def adaptive_generate_endpoint(req: Request):
     chunks = adaptive_service.retrieve(user_id, topic, question, limit=4)
 
     if not chunks:
-        # Auto-seed sample note if none approved
-        adaptive_service.add_resource(
-            user_id,
-            topic,
-            "The heart consists of four chambers. Ventricular systolic contraction generates high pressure, ejecting blood into the aortic arch according to Laplace's Law."
-        )
-        chunks = adaptive_service.retrieve(user_id, topic, question, limit=4)
+        return {
+            "success": True,
+            "status": "needs_resources",
+            "message": "No relevant approved resources found. Upload and approve notes for this topic first.",
+            "result": None,
+            "learningPlan": learning_plan,
+            "learning_plan": learning_plan,
+        }
 
     if mode == "tutor":
         res = {
@@ -557,13 +572,26 @@ async def get_anatomy_labels_endpoint(
 @app.post("/api/adaptive/anatomy-labels")
 async def add_anatomy_label_endpoint(req: Request):
     body = await req.json()
-    label_id = adaptive_service.add_anatomy_label(
-        resource_id=body.get("resource_id", "res-default"),
-        model_id=body.get("model_id", "human-cardio"),
-        mesh_name=body.get("mesh_name", "mesh_default"),
-        label=body.get("label", "Label"),
-        description=body.get("description", "Description"),
-    )
+    resource_id = str(body.get("resourceId") or body.get("resource_id") or "").strip()
+    model_id = str(body.get("modelId") or body.get("model_id") or "").strip()
+    mesh_name = str(body.get("meshName") or body.get("mesh_name") or "").strip()
+    label = str(body.get("label") or "").strip()
+    description = str(body.get("description") or "").strip()
+    if not all((resource_id, model_id, mesh_name, label, description)):
+        raise HTTPException(
+            status_code=400,
+            detail="resourceId/resource_id, modelId/model_id, meshName/mesh_name, label, and description are required.",
+        )
+    try:
+        label_id = adaptive_service.add_anatomy_label(
+            resource_id=resource_id,
+            model_id=model_id,
+            mesh_name=mesh_name,
+            label=label,
+            description=description,
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=404, detail="Referenced resource not found.")
     return {"success": True, "status": "ok", "label_id": label_id, "message": "Anatomy label attached"}
 
 
@@ -582,11 +610,8 @@ async def get_notes():
 
 
 @app.post("/api/supabase/notes")
-async def save_note(req: Request):
-    body = await req.json()
-    if not body or not body.get("title"):
-        raise HTTPException(status_code=400, detail="Title is required")
-    return supabase_service.save_note(body)
+async def save_note(payload: NotePayload):
+    return supabase_service.save_note(payload.model_dump(exclude_none=True))
 
 
 @app.delete("/api/supabase/notes/{note_id}")
@@ -602,9 +627,10 @@ async def get_quizzes():
 
 @app.post("/api/supabase/quizzes")
 @app.post("/api/supabase/quiz-attempts")
-async def save_quiz(req: Request):
-    body = await req.json()
-    return supabase_service.save_quiz_attempt(body)
+async def save_quiz(payload: QuizAttemptPayload):
+    if payload.score > payload.total_questions:
+        raise HTTPException(status_code=400, detail="score cannot exceed total_questions.")
+    return supabase_service.save_quiz_attempt(payload.model_dump(exclude_none=True))
 
 
 @app.get("/api/supabase/bookmarks")
@@ -613,14 +639,57 @@ async def get_bookmarks():
 
 
 @app.post("/api/supabase/bookmarks")
-async def save_bookmark(req: Request):
-    body = await req.json()
-    return supabase_service.save_bookmark(body)
+async def save_bookmark(payload: BookmarkPayload):
+    return supabase_service.save_bookmark(payload.model_dump(exclude_none=True))
 
 
 # ======================================================================================
 # 9b. CENTRALIZED SUBSCRIPTION & AUTHENTICATION STORE
 # ======================================================================================
+
+try:
+    from firebase_admin import auth as firebase_admin_auth
+    HAS_FIREBASE_ADMIN = True
+except ImportError:
+    firebase_admin_auth = None
+    HAS_FIREBASE_ADMIN = False
+
+
+async def require_firebase_user(req: Request) -> Dict[str, Any]:
+    """Verify Firebase ID token via firebase_admin. Fails closed when missing, invalid, or SDK absent."""
+    auth_header = req.headers.get("Authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Provide a valid Bearer Firebase ID token.",
+        )
+    token = auth_header[7:].strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Provide a valid Bearer Firebase ID token.",
+        )
+    if not HAS_FIREBASE_ADMIN or firebase_admin_auth is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Firebase Admin SDK is not installed on the Python backend; token verification unavailable.",
+        )
+    try:
+        decoded = firebase_admin_auth.verify_id_token(token)
+        return {
+            "uid": decoded["uid"],
+            "email": str(decoded.get("email", "")).strip().lower(),
+            "email_verified": bool(decoded.get("email_verified", False)),
+            "name": str(decoded.get("name", "")).strip()[:100],
+            "picture": str(decoded.get("picture", "")),
+            "claims": decoded,
+        }
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+        )
+
 
 _python_subscriptions_cache: Dict[str, Dict[str, Any]] = {
     "saiarts9848@gmail.com": {
@@ -629,7 +698,7 @@ _python_subscriptions_cache: Dict[str, Dict[str, Any]] = {
         "isPro": True,
         "tier": "pro",
         "billingCycle": "yearly",
-        "subscriptionExpiry": datetime.now(timezone.utc).isoformat(),
+        "subscriptionExpiry": (datetime.now(timezone.utc) + timedelta(days=365)).isoformat(),
         "txId": "tx_stoic_master_pro",
         "amount": "$120.00 USD",
         "status": "active",
@@ -640,9 +709,9 @@ _python_sessions_cache: Dict[str, Dict[str, Any]] = {}
 
 
 @app.get("/api/subscription/status")
-async def get_subscription_status(email: str = Query("", alias="email"), userId: str = Query("", alias="userId")):
-    e = email.strip().lower()
-    u = userId.strip()
+async def get_subscription_status(user: Dict[str, Any] = Depends(require_firebase_user)):
+    e = user["email"]
+    u = user["uid"]
     record = None
     if e and e in _python_subscriptions_cache:
         record = _python_subscriptions_cache[e]
@@ -650,14 +719,15 @@ async def get_subscription_status(email: str = Query("", alias="email"), userId:
         record = _python_subscriptions_cache[u]
 
     if record:
+        expired = _is_subscription_expired(record.get("subscriptionExpiry"))
         return {
             "success": True,
             "found": True,
-            "isPro": record.get("isPro", True),
-            "tier": record.get("tier", "pro"),
+            "isPro": (not expired) and bool(record.get("isPro", False)),
+            "tier": "free" if expired else record.get("tier", "free"),
             "billingCycle": record.get("billingCycle", "monthly"),
             "subscriptionExpiry": record.get("subscriptionExpiry", ""),
-            "status": record.get("status", "active"),
+            "status": "expired" if expired else record.get("status", "active"),
             "txId": record.get("txId", ""),
         }
     return {
@@ -670,65 +740,53 @@ async def get_subscription_status(email: str = Query("", alias="email"), userId:
 
 
 @app.post("/api/subscription/upgrade")
-async def upgrade_subscription(req: Request):
-    body = await req.json()
-    user_id = body.get("userId", "usr-guest")
-    email = body.get("email", "scholar@stoic.med").strip().lower()
-    tier = body.get("tier", "pro")
-    billing_cycle = body.get("billingCycle", "monthly")
-    tx_id = body.get("txId", f"tx_stoic_{int(time.time())}")
-    amount = body.get("amount", "$14.00 USD")
-
-    record = {
-        "userId": user_id,
-        "email": email,
-        "isPro": True,
-        "tier": "institutional" if tier == "institutional" else "pro",
-        "billingCycle": billing_cycle,
-        "subscriptionExpiry": datetime.now(timezone.utc).isoformat(),
-        "txId": tx_id,
-        "amount": amount,
-        "status": "active",
-        "updatedAt": datetime.now(timezone.utc).isoformat(),
-    }
-    _python_subscriptions_cache[email] = record
-    _python_subscriptions_cache[user_id] = record
-
-    return {
-        "success": True,
-        "message": f"Successfully upgraded to {record['tier'].upper()} Clinician license!",
-        "subscription": record,
-    }
+async def upgrade_subscription(user: Dict[str, Any] = Depends(require_firebase_user)):
+    # Never trust client-supplied tier, email, userId, txId, or amount.
+    # TODO(C1 - Billing): Integrate verified payment provider webhook handler:
+    #   - Stripe: verify `stripe-signature` via stripe.Webhook.construct_event(raw_body, sig, STRIPE_WEBHOOK_SECRET)
+    #   - Razorpay: verify `x-razorpay-signature` HMAC-SHA256 using RAZORPAY_WEBHOOK_SECRET
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Direct client subscription upgrades are disabled. Complete payment through a verified Stripe/Razorpay webhook flow.",
+    )
 
 
 @app.post("/api/subscription/cancel")
-async def cancel_subscription(req: Request):
-    body = await req.json()
-    email = body.get("email", "").strip().lower()
-    if email in _python_subscriptions_cache:
-        _python_subscriptions_cache[email]["isPro"] = False
-        _python_subscriptions_cache[email]["tier"] = "free"
-        _python_subscriptions_cache[email]["status"] = "cancelled"
+async def cancel_subscription(user: Dict[str, Any] = Depends(require_firebase_user)):
+    email = user["email"]
+    uid = user["uid"]
+    for key in (email, uid):
+        if key and key in _python_subscriptions_cache:
+            _python_subscriptions_cache[key]["isPro"] = False
+            _python_subscriptions_cache[key]["tier"] = "free"
+            _python_subscriptions_cache[key]["status"] = "cancelled"
     return {"success": True, "message": "Subscription successfully downgraded to Free Scholar"}
 
 
 @app.post("/api/auth/session")
-async def auth_session(req: Request):
-    body = await req.json()
-    user = body.get("user") or {}
-    email = user.get("email", "").strip().lower()
+async def auth_session(user: Dict[str, Any] = Depends(require_firebase_user)):
+    email = user["email"]
+    uid = user["uid"]
     if not email:
-        raise HTTPException(status_code=400, detail="User email is required")
-    _python_sessions_cache[email] = {**user, "lastSeen": datetime.now(timezone.utc).isoformat()}
-    sub = _python_subscriptions_cache.get(email)
+        raise HTTPException(status_code=400, detail="Verified Firebase account email is required")
+    sub = _python_subscriptions_cache.get(email) or _python_subscriptions_cache.get(uid)
+    is_pro = bool(sub and sub.get("isPro", False) and not _is_subscription_expired(sub.get("subscriptionExpiry")))
+    session_user = {
+        "id": uid,
+        "uid": uid,
+        "email": email,
+        "name": user["name"] or "Medical Scholar",
+        "avatar": user["picture"] or "",
+        "isAuthenticated": True,
+        "isPro": is_pro,
+        "tier": sub.get("tier", "free") if (is_pro and sub) else "free",
+        "subscriptionExpiry": sub.get("subscriptionExpiry") if (is_pro and sub) else None,
+        "lastSeen": datetime.now(timezone.utc).isoformat(),
+    }
+    _python_sessions_cache[uid] = session_user
     return {
         "success": True,
-        "user": {
-            **user,
-            "isPro": sub.get("isPro", False) if sub else bool(user.get("isPro", False)),
-            "tier": sub.get("tier", "free") if sub else user.get("tier", "free"),
-            "subscriptionExpiry": sub.get("subscriptionExpiry") if sub else user.get("subscriptionExpiry"),
-        },
+        "user": session_user,
     }
 
 
@@ -748,8 +806,8 @@ async def canva_profile():
 async def canva_designs():
     return {
         "designs": [
-            {"id": "canva-1", "title": "Cardiac Chambers Poster", "thumbnail": "/models/heart_preview.png"},
-            {"id": "canva-2", "title": "Cranial Nerves Cheat Sheet", "thumbnail": "/models/brain_preview.png"},
+            {"id": "canva-1", "title": "Cardiac Chambers Poster", "thumbnail": "/images/z_anatomy_splash.png"},
+            {"id": "canva-2", "title": "Cranial Nerves Cheat Sheet", "thumbnail": "/images/z_anatomy_cheatsheet.png"},
         ]
     }
 

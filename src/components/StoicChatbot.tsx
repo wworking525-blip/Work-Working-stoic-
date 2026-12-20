@@ -92,6 +92,7 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
           messages: newMessages.map((m) => ({ role: m.role, content: m.content })),
           material: useGrounding ? uploadedMaterial : undefined,
           contextSystem: currentSystem?.name,
+          deepThink,
         }),
       });
 
@@ -106,11 +107,11 @@ Ask me anything about 3D structural layers, mechanical assembly, board exam clin
             : '';
         const userQuery = text.toLowerCase();
         if (userQuery.includes('heart') || userQuery.includes('cardio') || userQuery.includes('ventric')) {
-          reply = `${prefix}The cardiovascular system operates under strict biomechanical principles:\n• **Laplace's Law:** Wall tension $T = \\frac{P \\times r}{2h}$. In chronic hypertension, concentric hypertrophy increases wall thickness ($h$) to normalize wall stress.\n• **Windkessel Recoil:** The aorta's elastic compliance converts intermittent systolic surges into continuous laminar diastolic perfusion.\n• **USMLE Board Pearl:** Coronary perfusion of the left ventricle occurs predominantly during *diastole* when extravascular compressive forces are minimal.`;
+          reply = `${prefix}The cardiovascular system operates under strict biomechanical principles:\n• **Laplace's Law:** Wall tension T = (P × r) / (2h). In chronic hypertension, concentric hypertrophy increases wall thickness (h) to normalize wall stress.\n• **Windkessel Recoil:** The aorta's elastic compliance converts intermittent systolic surges into continuous laminar diastolic perfusion.\n• **USMLE Board Pearl:** Coronary perfusion of the left ventricle occurs predominantly during *diastole* when extravascular compressive forces are minimal.`;
         } else if (userQuery.includes('bone') || userQuery.includes('skelet') || userQuery.includes('femur')) {
           reply = `${prefix}The human skeletal system provides mechanical leverage and mineral homeostasis:\n• **Lever Classes:** Most limb articulations (e.g. elbow flexion via biceps brachii) are third-class levers (effort between fulcrum and load), sacrificing mechanical advantage for angular velocity.\n• **Cortical vs. Trabecular:** The femur features dense compact bone along its diaphysis to withstand bending moments, with spongy cancellous bone aligning along stress trajectories (Wolff's Law).`;
         } else {
-          reply = `${prefix}Under STOIC strict evidence grounding, human anatomical structures function as integrated physical transducers:\n1. **Form Dictates Mechanical Leverage:** Cellular orientation and extracellular matrix determine tensile strength and fluid compliance.\n2. **Pressure Gradients Drive Flow:** Fluid and ion fluxes follow Poiseuille's law ($\\Delta P = Q \\times R$) and Nernst-Goldman electrochemical potentials.\n3. **Clinical Core:** When examining board pathology, always identify the rate-limiting anatomical or physiological constraint.`;
+          reply = `${prefix}Under STOIC strict evidence grounding, human anatomical structures function as integrated physical transducers:\n1. **Form Dictates Mechanical Leverage:** Cellular orientation and extracellular matrix determine tensile strength and fluid compliance.\n2. **Pressure Gradients Drive Flow:** Fluid and ion fluxes follow Poiseuille's law (ΔP = Q × R) and Nernst-Goldman electrochemical potentials.\n3. **Clinical Core:** When examining board pathology, always identify the rate-limiting anatomical or physiological constraint.`;
         }
       }
 

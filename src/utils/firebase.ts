@@ -2,6 +2,9 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
   GoogleAuthProvider,
   signOut,
   onAuthStateChanged,
@@ -10,6 +13,9 @@ import {
 
 export {
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
   GoogleAuthProvider,
   signOut,
   onAuthStateChanged,
@@ -106,27 +112,36 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-// 1. Sync User Profile To Firestore
+/**
+ * Returns an Authorization Bearer header containing the current Firebase ID token,
+ * or an empty object when signed out / running outside a browser session.
+ */
+export async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
+  try {
+    const user = auth.currentUser;
+    if (!user) return {};
+    const token = await user.getIdToken(forceRefresh);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+// 1. Sync User Profile To Firestore (client-writable fields only; billing/stats are server-managed)
 export async function syncUserProfileToFirestore(user: UserProfile): Promise<void> {
   if (!auth.currentUser) return;
   const path = `users/${auth.currentUser.uid}`;
   try {
     const userDocRef = doc(db, 'users', auth.currentUser.uid);
+    const nowIso = new Date().toISOString();
     await setDoc(
       userDocRef,
       {
         uid: auth.currentUser.uid,
-        name: user.name || auth.currentUser.displayName || 'Medical Scholar',
-        email: user.email || auth.currentUser.email || 'scholar@stoic.med',
-        points: user.points ?? 0,
-        streak: user.streakDays ?? 1,
-        lastActiveDate: new Date().toISOString(),
-        isPro: Boolean(user.isPro),
-        tier: user.tier || 'free',
-        subscriptionExpiry: user.subscriptionExpiry || '',
-        quizzesTaken: user.completedQuizzes ?? 0,
-        averageScore: user.accuracyRate ?? 0,
-        updatedAt: new Date().toISOString(),
+        name: (user.name || auth.currentUser.displayName || 'Medical Scholar').trim().slice(0, 100) || 'Medical Scholar',
+        email: (auth.currentUser.email || user.email || '').trim().slice(0, 150),
+        lastActiveDate: nowIso,
+        updatedAt: nowIso,
       },
       { merge: true }
     );
@@ -187,16 +202,21 @@ export async function saveStudyNoteToFirestore(
   const path = `users/${auth.currentUser.uid}/notes/${noteId}`;
   try {
     const noteRef = doc(db, 'users', auth.currentUser.uid, 'notes', noteId);
+    const nowIso = new Date().toISOString();
+    const existing = await getDoc(noteRef);
+    const createdAt = existing.exists() && typeof existing.data().createdAt === 'string'
+      ? existing.data().createdAt
+      : nowIso;
     await setDoc(
       noteRef,
       {
         userId: auth.currentUser.uid,
-        title: note.title.slice(0, 200),
+        title: (note.title.trim() || 'Untitled Note').slice(0, 200),
         content: note.content.slice(0, 50000),
         systemId: note.systemId || 'general',
         source: note.source || 'manual',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt,
+        updatedAt: nowIso,
       },
       { merge: true }
     );
@@ -237,7 +257,7 @@ export async function saveQuizResultToFirestore(result: {
   percentage: number;
 }): Promise<string> {
   if (!auth.currentUser) return '';
-  const quizId = `quiz_${Date.now()}`;
+  const quizId = `quiz_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const path = `users/${auth.currentUser.uid}/quizzes/${quizId}`;
   try {
     const quizRef = doc(db, 'users', auth.currentUser.uid, 'quizzes', quizId);

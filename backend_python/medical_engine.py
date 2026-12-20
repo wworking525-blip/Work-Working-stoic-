@@ -74,6 +74,7 @@ def generate_simplified_explanation(material: str, question: Optional[str] = Non
 
     return f"""### Simple Intuitive Explanation (ELI5): {focus}{q_clause}
 
+#### Everyday Physical Analogy
 Imagine your body is a high-tech robotic suit made out of living cables, hinges, and flexible water pipes:
 
 1. **What is it?**

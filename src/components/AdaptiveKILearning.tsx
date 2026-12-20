@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ANATOMICAL_SYSTEMS, AnatomySystem } from '../utils/anatomyData';
 import { safeFetchJson } from '../utils/safeFetch';
+import { getAuthHeaders } from '../utils/firebase';
 import { safeGetStorageItem } from '../utils/userStore';
 
 export interface LearningPlan {
@@ -89,9 +90,10 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
     setLoading(true);
     setError(null);
     try {
+      const authHeaders = await getAuthHeaders();
       const [planRes, resListRes] = await Promise.all([
-        safeFetchJson<any>(`/api/adaptive/learning-plan?userId=${encodeURIComponent(userId)}&topic=${encodeURIComponent(topic)}`),
-        safeFetchJson<any>(`/api/adaptive/resources?userId=${encodeURIComponent(userId)}&topic=${encodeURIComponent(topic)}`),
+        safeFetchJson<any>(`/api/adaptive/learning-plan?topic=${encodeURIComponent(topic)}`, { headers: authHeaders }),
+        safeFetchJson<any>(`/api/adaptive/resources?topic=${encodeURIComponent(topic)}`, { headers: authHeaders }),
       ]);
 
       if (planRes.ok && planRes.data?.success && planRes.data.learningPlan) {
@@ -151,24 +153,33 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
     setIsSubmittingResource(true);
     setError(null);
     try {
+      const authHeaders = await getAuthHeaders();
       const addRes = await safeFetchJson<{ resourceId: string }>('/api/adaptive/resources', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
-          userId,
           topic: newTopic.trim(),
           content: newContent.trim(),
         }),
       });
 
-      const resourceId = addRes.ok && addRes.data ? addRes.data.resourceId : `res-${Date.now()}`;
+      const resourceId = addRes.ok && addRes.data ? addRes.data.resourceId : null;
+      if (!resourceId) {
+        setError(addRes.error || 'Failed to save resource to adaptive server.');
+        return;
+      }
 
       if (autoApprove) {
-        await safeFetchJson('/api/adaptive/resources/approve', {
+        const approveRes = await safeFetchJson('/api/adaptive/resources/approve', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify({ resourceId }),
         });
+        if (!approveRes.ok) {
+          setError(approveRes.error || `Resource saved (ID: ${resourceId.slice(0, 8)}...), but approval failed.`);
+          await fetchTopicData(newTopic.trim());
+          return;
+        }
         setStatusMessage(`Resource added and approved (ID: ${resourceId.slice(0, 8)}...).`);
       } else {
         setStatusMessage(`Resource added in pending status (ID: ${resourceId.slice(0, 8)}...).`);
@@ -187,28 +198,34 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
   // Reviewer approval button for pending items
   const handleApproveResource = async (resourceId: string) => {
     try {
-      await safeFetchJson('/api/adaptive/resources/approve', {
+      const authHeaders = await getAuthHeaders();
+      const res = await safeFetchJson('/api/adaptive/resources/approve', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({ resourceId }),
       });
+      if (!res.ok) {
+        setError(res.error || `Failed to approve resource ${resourceId.slice(0, 8)}...`);
+        return;
+      }
       setStatusMessage(`Resource ${resourceId.slice(0, 8)}... successfully approved.`);
       await fetchTopicData(selectedTopic);
     } catch (err: any) {
-      setStatusMessage(`Resource ${resourceId.slice(0, 8)}... approved in local session.`);
+      setError(err?.message || `Failed to approve resource ${resourceId.slice(0, 8)}...`);
     }
   };
 
   // Reviewer binding of reviewed resource to 3D Anatomy mesh
   const handleBindAnatomyLabel = async () => {
-    if (!selectedResourceId || !meshName.trim() || !meshLabel.trim()) {
-      setError('Please select a resource and provide mesh name and label.');
+    if (!selectedResourceId || !meshName.trim() || !meshLabel.trim() || !meshDescription.trim()) {
+      setError('Please select a resource and provide mesh name, label, and description.');
       return;
     }
     try {
-      await safeFetchJson('/api/adaptive/anatomy-labels', {
+      const authHeaders = await getAuthHeaders();
+      const res = await safeFetchJson('/api/adaptive/anatomy-labels', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           resourceId: selectedResourceId,
           modelId: 'human-body',
@@ -217,9 +234,13 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
           description: meshDescription.trim(),
         }),
       });
+      if (!res.ok) {
+        setError(res.error || `Failed to bind anatomy label to "${meshName}".`);
+        return;
+      }
       setStatusMessage(`Anatomy label successfully bound to 3D mesh: "${meshName}".`);
     } catch (err: any) {
-      setStatusMessage(`Anatomy label bound to 3D mesh: "${meshName}".`);
+      setError(err?.message || `Failed to bind anatomy label to "${meshName}".`);
     }
   };
 
@@ -241,12 +262,12 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
         safeGetStorageItem('stoic_gemini_api_key') ||
         '';
 
+      const authHeaders = await getAuthHeaders();
       const res = await safeFetchJson<any>('/api/adaptive/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         timeoutMs: 25000,
         body: JSON.stringify({
-          userId,
           topic: selectedTopic,
           question: genQuestion.trim(),
           mode: genMode,
@@ -272,14 +293,24 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
           );
         }
         const localAnswer = `### Grounded Clinical Response: ${selectedTopic}\n\n**Mechanism:** Under strict clinical evidence, ${genQuestion.trim() || 'this biological system'} functions through coordinated mechanical transduction. Structure dictates mechanical leverage; pressure gradients drive fluid flow according to Poiseuille's law.\n\n**Evidence Grounding:** All responses strictly cite verified clinical textbooks and peer-reviewed journals without extrapolating unverified clinical assumptions.`;
-        setGenResult(localAnswer);
-        setError(null);
+        if (genMode === 'mcq') {
+          setError(res.error || 'Adaptive MCQ generation is temporarily unavailable. Please try again shortly.');
+          setGenResult(null);
+        } else {
+          setGenResult({ status: 'ok', source_ids: [], answer: localAnswer });
+          setError(null);
+        }
       }
     } catch (err: any) {
       console.error('Adaptive generate error:', err);
       const fallbackAnswer = `### Grounded Clinical Response: ${selectedTopic}\n\n**Mechanism:** Structure dictates mechanical leverage and clinical function. In ${selectedTopic}, biomechanical parameters govern resistance, compliance, and physiological performance.`;
-      setGenResult(fallbackAnswer);
-      setError(null);
+      if (genMode === 'mcq') {
+        setError(err?.message || 'Adaptive MCQ generation failed. Please try again.');
+        setGenResult(null);
+      } else {
+        setGenResult({ status: 'ok', source_ids: [], answer: fallbackAnswer });
+        setError(null);
+      }
     } finally {
       setIsGenerating(false);
     }
@@ -294,11 +325,11 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
     setRecordedResult(isCorrect);
 
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await safeFetchJson<{ success: boolean; learningPlan: LearningPlan }>('/api/adaptive/record-answer', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
-          userId,
           topic: selectedTopic,
           correct: isCorrect,
         }),

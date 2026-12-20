@@ -130,10 +130,18 @@ class ZAnatomyService:
                 reader = csv.reader(f, delimiter=";")
                 headers = next(reader, None)
                 for row in reader:
-                    if not row or len(row) < 3:
+                    if not row:
+                        continue
+                    # Some TA2.csv exports wrap the entire semicolon-delimited row in outer quotes
+                    if len(row) == 1 and ";" in row[0]:
+                        row = row[0].split(";")
+                    if len(row) < 3:
+                        continue
+                    ta2_id = row[0].strip()
+                    if ta2_id.upper() == "TA2ID":
                         continue
                     entry = {
-                        "ta2_id": row[0].strip(),
+                        "ta2_id": ta2_id,
                         "english": row[1].strip() if len(row) > 1 else "",
                         "latin": row[2].strip() if len(row) > 2 else "",
                         "french": row[3].strip() if len(row) > 3 else "",
@@ -178,25 +186,45 @@ class ZAnatomyService:
         Parses Range header and yields binary chunk stream for 206 Partial Content.
         Returns: (generator, status_code, start, end, total_size)
         """
-        target = self.repo_dir / relative_path
-        if not target.exists():
+        repo_root = self.repo_dir.resolve()
+        target = (repo_root / relative_path.lstrip("/\\")).resolve()
+        if not target.is_relative_to(repo_root) or not target.exists() or not target.is_file():
             raise FileNotFoundError(f"Asset not found: {relative_path}")
 
         total_size = target.stat().st_size
+        if total_size == 0:
+            def empty_gen() -> Generator[bytes, None, None]:
+                if False:
+                    yield b""
+            return empty_gen(), 200, 0, 0, 0
+
         start = 0
         end = total_size - 1
+        status_code = 200
 
         if range_header and range_header.startswith("bytes="):
-            parts = range_header[6:].split("-")
-            if parts[0]:
-                start = int(parts[0])
-            if len(parts) > 1 and parts[1]:
-                end = int(parts[1])
+            try:
+                range_spec = range_header[6:].split(",")[0].strip()
+                parts = range_spec.split("-")
+                if parts[0]:
+                    start = int(parts[0])
+                if len(parts) > 1 and parts[1]:
+                    end = int(parts[1])
+                elif not parts[0]:
+                    raise ValueError("Empty range")
+                start = max(0, start)
+                end = min(total_size - 1, end)
+                if start > end:
+                    start = 0
+                    end = total_size - 1
+                else:
+                    status_code = 206
+            except (ValueError, IndexError):
+                start = 0
+                end = total_size - 1
+                status_code = 200
 
-        start = max(0, start)
-        end = min(total_size - 1, end)
         content_length = end - start + 1
-        status_code = 206 if range_header else 200
 
         def chunk_generator(chunk_size: int = 65536) -> Generator[bytes, None, None]:
             with open(target, "rb") as f:

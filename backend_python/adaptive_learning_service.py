@@ -8,8 +8,9 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Iterator, List, Optional
 
 from config import LEARNING_DB
 
@@ -21,16 +22,52 @@ def extract_words(text: str) -> set:
 class AdaptiveLearningService:
     def __init__(self, database_path: Optional[str] = None):
         self.db_path = database_path or LEARNING_DB
+        self._mem_conn: Optional[sqlite3.Connection] = None
+        if self.db_path == ":memory:":
+            self._mem_conn = sqlite3.connect(":memory:", timeout=5.0, check_same_thread=False)
+            self._mem_conn.row_factory = sqlite3.Row
+            self._mem_conn.execute("PRAGMA busy_timeout=5000;")
+            self._mem_conn.execute("PRAGMA foreign_keys = ON;")
         self._init_db()
 
-    def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        if self._mem_conn is not None:
+            try:
+                yield self._mem_conn
+                self._mem_conn.commit()
+            except Exception:
+                self._mem_conn.rollback()
+                raise
+            return
+
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys = ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def close(self):
+        if self._mem_conn is not None:
+            try:
+                self._mem_conn.close()
+            except Exception:
+                pass
+            self._mem_conn = None
+
+    def __del__(self):
+        self.close()
 
     def _init_db(self):
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             conn.executescript("""
             CREATE TABLE IF NOT EXISTS resources (
                 id TEXT PRIMARY KEY,
@@ -72,16 +109,16 @@ class AdaptiveLearningService:
             raise ValueError("Split this resource into smaller documents (< 500KB).")
 
         resource_id = str(uuid.uuid4())
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             conn.execute(
-                "INSERT INTO resources VALUES (?, ?, ?, ?, 1)",  # Default auto-approved in single-user dev
+                "INSERT INTO resources VALUES (?, ?, ?, ?, 0)",  # Require reviewer approval before retrieval
                 (resource_id, user_id, topic.strip(), extracted_text),
             )
         return resource_id
 
     def approve_resource(self, resource_id: str):
         """Reviewer approval for content."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             result = conn.execute(
                 "UPDATE resources SET approved = 1 WHERE id = ?",
                 (resource_id,),
@@ -98,7 +135,7 @@ class AdaptiveLearningService:
             )
 
     def retrieve(self, user_id: str, topic: str, query: str, limit: int = 4) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT id, content FROM resources
@@ -125,7 +162,7 @@ class AdaptiveLearningService:
 
     def record_answer(self, user_id: str, topic: str, correct: bool) -> Dict[str, Any]:
         """Records student quiz performance."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO performance VALUES (?, ?, 1, ?)
@@ -139,7 +176,7 @@ class AdaptiveLearningService:
 
     def get_learning_plan(self, user_id: str, topic: str) -> Dict[str, Any]:
         """Calculates Bayesian-smoothed mastery score and recommended learning depth."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT * FROM performance WHERE user_id = ? AND topic = ?",
                 (user_id, topic),
@@ -169,7 +206,7 @@ class AdaptiveLearningService:
         self, resource_id: str, model_id: str, mesh_name: str, label: str, description: str
     ) -> str:
         label_id = str(uuid.uuid4())
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             conn.execute(
                 "INSERT INTO anatomy_labels VALUES (?, ?, ?, ?, ?, ?)",
                 (label_id, resource_id, model_id, mesh_name, label, description),
@@ -177,7 +214,7 @@ class AdaptiveLearningService:
         return label_id
 
     def get_anatomy_labels(self, user_id: str, model_id: str) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT a.mesh_name, a.label, a.description,
@@ -191,7 +228,7 @@ class AdaptiveLearningService:
         return [dict(row) for row in rows]
 
     def list_resources(self, user_id: str, topic: Optional[str] = None) -> List[Dict[str, Any]]:
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             if topic:
                 rows = conn.execute(
                     """

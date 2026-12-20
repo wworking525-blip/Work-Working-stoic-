@@ -1,6 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -88,6 +89,190 @@ const APP_ROOT = resolveAppRoot(__dirname);
 const isBundledServer = path.basename(__filename) === 'server.mjs';
 const isProd = process.env.NODE_ENV === 'production' || (isBundledServer && process.env.NODE_ENV !== 'development');
 const PORT = Number(process.env.PORT) || 3000;
+
+// Firebase ID token verification (zero-dependency RS256 verification against Google Secure Token x509 certs)
+interface VerifiedAuthUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  name: string;
+  picture: string;
+  claims: Record<string, any>;
+}
+
+interface AuthenticatedRequest extends Request {
+  auth?: VerifiedAuthUser;
+}
+
+function loadFirebaseProjectId(): string {
+  const fromEnv = safeTrim(process.env.FIREBASE_PROJECT_ID);
+  if (fromEnv) return fromEnv;
+  try {
+    const cfgPath = path.join(APP_ROOT, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      if (parsed && typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+        return parsed.projectId.trim();
+      }
+    }
+  } catch (err) {
+    console.warn('[STOIC Auth] Could not read firebase-applet-config.json:', err);
+  }
+  return '';
+}
+
+const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const ADMIN_EMAILS = new Set(
+  String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+let googleCertsCache: { certs: Record<string, string>; expiresAt: number } | null = null;
+let googleCertsInFlight: Promise<Record<string, string>> | null = null;
+
+async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && googleCertsCache && now < googleCertsCache.expiresAt) {
+    return googleCertsCache.certs;
+  }
+  if (!googleCertsInFlight) {
+    googleCertsInFlight = (async () => {
+      const resp = await fetch(GOOGLE_SECURETOKEN_CERTS_URL, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch Firebase public certs (${resp.status})`);
+      }
+      const certs = (await resp.json()) as Record<string, string>;
+      const cacheControl = resp.headers.get('cache-control') || '';
+      const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+      const maxAgeSec = maxAgeMatch
+        ? Math.min(21_600, Math.max(60, Number(maxAgeMatch[1])))
+        : 3_600;
+      googleCertsCache = {
+        certs,
+        expiresAt: Date.now() + maxAgeSec * 1000,
+      };
+      return certs;
+    })().finally(() => {
+      googleCertsInFlight = null;
+    });
+  }
+  return googleCertsInFlight;
+}
+
+function decodeBase64UrlJson<T = any>(segment: string): T {
+  const jsonStr = Buffer.from(segment, 'base64url').toString('utf8');
+  return JSON.parse(jsonStr) as T;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedAuthUser> {
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('FIREBASE_PROJECT_ID is not configured on the server.');
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw new Error('Malformed JWT.');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported JWT algorithm or missing kid.');
+  }
+
+  let certs = await fetchGooglePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await fetchGooglePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Unknown JWT signing key.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signature = Buffer.from(signatureB64, 'base64url');
+  if (!verifier.verify(certPem, signature)) {
+    throw new Error('Invalid JWT signature.');
+  }
+
+  const payload = decodeBase64UrlJson<Record<string, any>>(payloadB64);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+
+  if (payload?.aud !== FIREBASE_PROJECT_ID) {
+    throw new Error('Invalid JWT audience.');
+  }
+  if (payload?.iss !== expectedIssuer) {
+    throw new Error('Invalid JWT issuer.');
+  }
+  if (typeof payload?.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
+    throw new Error('Invalid JWT subject.');
+  }
+  if (typeof payload?.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('JWT has expired.');
+  }
+  if (typeof payload?.iat !== 'number' || payload.iat > nowSec + 60) {
+    throw new Error('Invalid JWT issued-at claim.');
+  }
+  if (payload?.auth_time !== undefined && (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 60)) {
+    throw new Error('Invalid JWT auth_time claim.');
+  }
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+    emailVerified: payload.email_verified === true,
+    name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 100) : '',
+    picture: typeof payload.picture === 'string' ? payload.picture : '',
+    claims: payload,
+  };
+}
+
+function extractBearerToken(req: Request): string {
+  const header = req.headers.authorization || '';
+  if (typeof header !== 'string') return '';
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
+}
+
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required. Provide a valid Bearer Firebase ID token.' });
+  }
+  try {
+    req.auth = await verifyFirebaseIdToken(token);
+    return next();
+  } catch (err: any) {
+    console.warn('[STOIC Auth] Rejected token:', err?.message || err);
+    return res.status(401).json({ error: 'Invalid or expired authentication token.' });
+  }
+}
+
+function isReviewerUser(user?: VerifiedAuthUser): boolean {
+  if (!user) return false;
+  if (user.claims?.admin === true || user.claims?.role === 'reviewer') {
+    return true;
+  }
+  return user.emailVerified && Boolean(user.email) && ADMIN_EMAILS.has(user.email);
+}
+
+function requireReviewer(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.auth) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  if (!isReviewerUser(req.auth)) {
+    return res.status(403).json({ error: 'Forbidden: reviewer or admin privileges required.' });
+  }
+  return next();
+}
 
 process.on('unhandledRejection', (reason: unknown) => {
   console.error('[STOIC Server] Unhandled Promise Rejection:', reason);
@@ -221,8 +406,8 @@ function safeTrim(value: unknown, fallback = ''): string {
 const app = express();
 const trustProxyRaw = process.env.TRUST_PROXY;
 const trustProxySetting =
-  trustProxyRaw === undefined
-    ? 1
+  trustProxyRaw === undefined || trustProxyRaw.trim() === ''
+    ? false
     : trustProxyRaw === 'true'
     ? true
     : trustProxyRaw === 'false'
@@ -517,10 +702,11 @@ function runNodeAdaptiveFallback(command: string, args: string[] = [], stdinPayl
   if (command === 'approve_resource') {
     const resId = safeTrim(stdinPayload?.resource_id);
     const found = resId ? memoryAdaptiveDb.resources.get(resId) : undefined;
-    if (found) {
-      found.approved = 1;
-      memoryAdaptiveDb.resources.set(resId, found);
+    if (!found) {
+      return { status: 'error', error: 'Resource not found.' };
     }
+    found.approved = 1;
+    memoryAdaptiveDb.resources.set(resId, found);
     return { status: 'ok', resource_id: resId, approved: true };
   }
 
@@ -573,10 +759,15 @@ function runNodeAdaptiveFallback(command: string, args: string[] = [], stdinPayl
   }
 
   if (command === 'add_anatomy_label') {
+    const resourceId = safeTrim(stdinPayload?.resource_id);
+    if (!resourceId || !memoryAdaptiveDb.resources.peek(resourceId)) {
+      return { status: 'error', error: 'Resource not found.' };
+    }
     const labelId = uniqueId('lbl');
     memoryAdaptiveDb.anatomyLabels.set(labelId, {
       id: labelId,
       ...(stdinPayload && typeof stdinPayload === 'object' ? stdinPayload : {}),
+      resource_id: resourceId,
     });
     return { status: 'ok', success: true, label_id: labelId };
   }
@@ -587,15 +778,14 @@ function runNodeAdaptiveFallback(command: string, args: string[] = [], stdinPayl
     const labels: any[] = [];
     for (const lbl of memoryAdaptiveDb.anatomyLabels.values()) {
       if (modelId && lbl.model_id !== modelId) continue;
-      if (lbl.resource_id) {
-        const res = memoryAdaptiveDb.resources.peek(lbl.resource_id);
-        if (res && (res.owner_id !== userId || res.approved !== 1)) continue;
-      }
+      if (!lbl.resource_id) continue;
+      const res = memoryAdaptiveDb.resources.peek(lbl.resource_id);
+      if (!res || res.owner_id !== userId || res.approved !== 1) continue;
       labels.push({
         mesh_name: lbl.mesh_name,
         label: lbl.label,
         description: lbl.description,
-        source_id: lbl.resource_id || lbl.id,
+        source_id: lbl.resource_id,
       });
     }
     return { status: 'ok', labels };
@@ -883,119 +1073,274 @@ app.get('/api/supabase/status', async (req: Request, res: Response) => {
   });
 });
 
-// Supabase Notes
-app.get('/api/supabase/notes', async (req: Request, res: Response) => {
-  try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
+function isSupabaseConfigured(): boolean {
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder'));
+}
+
+function isSubscriptionExpired(expiry: unknown): boolean {
+  if (typeof expiry !== 'string' || !expiry.trim()) return true;
+  const expiryMs = new Date(expiry).getTime();
+  return !Number.isFinite(expiryMs) || expiryMs < Date.now();
+}
+
+function parseQuizPayload(raw: unknown): { data?: Record<string, any>; error?: string } {
+  if (!raw || typeof raw !== 'object') return { error: 'Invalid quiz payload.' };
+  const body = raw as Record<string, any>;
+  const topic = safeTrim(body.topic, 'General Anatomy').slice(0, 150) || 'General Anatomy';
+  const system = safeTrim(body.system, 'general').slice(0, 50) || 'general';
+  const score = Number(body.score);
+  const total = Number(body.total_questions);
+  if (!Number.isInteger(score) || score < 0) return { error: 'score must be a non-negative integer.' };
+  if (!Number.isInteger(total) || total <= 0 || total > 1000) {
+    return { error: 'total_questions must be an integer between 1 and 1000.' };
+  }
+  if (score > total) return { error: 'score cannot exceed total_questions.' };
+  const rawPct = body.percentage === undefined ? (score / total) * 100 : Number(body.percentage);
+  if (!Number.isFinite(rawPct) || rawPct < 0 || rawPct > 100) {
+    return { error: 'percentage must be a number between 0 and 100.' };
+  }
+  const id = safeTrim(body.id).slice(0, 128) || uniqueId('qz');
+  return {
+    data: {
+      id,
+      topic,
+      system,
+      score,
+      total_questions: total,
+      percentage: Math.round(rawPct * 100) / 100,
+      created_at: safeTrim(body.created_at) || new Date().toISOString(),
+    },
+  };
+}
+
+function parseBookmarkPayload(raw: unknown): { data?: Record<string, any>; error?: string } {
+  if (!raw || typeof raw !== 'object') return { error: 'Invalid bookmark payload.' };
+  const body = raw as Record<string, any>;
+  const part_id = safeTrim(body.part_id).slice(0, 100);
+  const part_name = safeTrim(body.part_name).slice(0, 100);
+  if (!part_id || !part_name) return { error: 'part_id and part_name are required.' };
+  const id = safeTrim(body.id).slice(0, 128) || uniqueId('bm');
+  return {
+    data: {
+      id,
+      part_id,
+      part_name,
+      system: safeTrim(body.system, 'general').slice(0, 50) || 'general',
+      notes: typeof body.notes === 'string' ? body.notes.slice(0, 1000) : '',
+      created_at: new Date().toISOString(),
+    },
+  };
+}
+
+function parseNotePayload(raw: unknown): { data?: Record<string, any>; error?: string } {
+  if (!raw || typeof raw !== 'object') return { error: 'Invalid note payload.' };
+  const body = raw as Record<string, any>;
+  const title = safeTrim(body.title).slice(0, 200);
+  if (!title) return { error: 'Title is required' };
+  const content = typeof body.content === 'string' ? body.content : '';
+  if (content.length > 50000) return { error: 'Note content exceeds 50,000 characters.' };
+  const tags = Array.isArray(body.tags)
+    ? body.tags.filter((t): t is string => typeof t === 'string').slice(0, 20).map((t) => t.slice(0, 50))
+    : [];
+  const id = safeTrim(body.id).slice(0, 128) || uniqueId('sn');
+  return {
+    data: {
+      id,
+      title,
+      content,
+      category: safeTrim(body.category, 'Anatomy').slice(0, 50) || 'Anatomy',
+      system: safeTrim(body.system, 'general').slice(0, 50) || 'general',
+      tags,
+      pinned: Boolean(body.pinned),
+      color: safeTrim(body.color, '#e0e7ff').slice(0, 32) || '#e0e7ff',
+      created_at: safeTrim(body.created_at) || new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  };
+}
+
+function supabaseErrorStatus(error: { code?: string; status?: number } | null | undefined): number {
+  const code = error?.code || '';
+  if (code === '23505') return 409;
+  if (code === '23503' || code === '22P02' || code === '23514') return 400;
+  if (code === '42501') return 403;
+  if (code === 'PGRST116') return 404;
+  return 502;
+}
+
+// Supabase Notes (authenticated & strictly scoped to req.auth.uid)
+app.get('/api/supabase/notes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  if (isSupabaseConfigured()) {
+    try {
       const { data, error } = await supabase
         .from('study_notes')
         .select('*')
+        .eq('user_id', uid)
         .order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        return res.json({ notes: data, source: 'supabase_cloud' });
+      if (error) {
+        console.error('[STOIC Supabase] Notes fetch error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to fetch study notes.' });
       }
+      return res.json({ notes: data || [], source: 'supabase_cloud' });
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Notes fetch exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while fetching study notes.' });
     }
-  } catch (err) {
-    console.warn('[STOIC Supabase] Notes fetch fallback:', err);
   }
-  res.json({ notes: serverNotesCache.valuesNewestFirst(), source: 'local_cache' });
+  const userNotes = serverNotesCache.valuesNewestFirst().filter((n) => n.owner_id === uid);
+  res.json({ notes: userNotes, source: 'local_cache' });
 });
 
-app.post('/api/supabase/notes', async (req: Request, res: Response) => {
-  const note = req.body && typeof req.body === 'object' ? req.body : {};
-  const title = safeTrim(note.title);
-  if (!title) {
-    return res.status(400).json({ error: 'Title is required' });
+app.post('/api/supabase/notes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  const parsed = parseNotePayload(req.body);
+  if (parsed.error || !parsed.data) {
+    return res.status(400).json({ error: parsed.error || 'Invalid note payload.' });
   }
-  const savedNote = {
-    id: safeTrim(note.id) || uniqueId('sn'),
-    title,
-    content: typeof note.content === 'string' ? note.content : '',
-    category: safeTrim(note.category, 'Anatomy') || 'Anatomy',
-    system: safeTrim(note.system, 'general') || 'general',
-    tags: Array.isArray(note.tags) ? note.tags : [],
-    pinned: Boolean(note.pinned),
-    color: safeTrim(note.color, '#e0e7ff') || '#e0e7ff',
-    created_at: safeTrim(note.created_at) || new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-  serverNotesCache.set(savedNote.id, savedNote);
+  const cacheKey = `${uid}:${parsed.data.id}`;
+  const savedNote = { ...parsed.data, owner_id: uid };
 
-  try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
-      await supabase.from('study_notes').upsert(savedNote);
+  if (isSupabaseConfigured()) {
+    try {
+      const { owner_id, ...cloudNote } = savedNote;
+      const { error } = await supabase.from('study_notes').upsert({ ...cloudNote, user_id: owner_id });
+      if (error) {
+        console.error('[STOIC Supabase] Upsert note error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to save study note.' });
+      }
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Upsert note exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while saving study note.' });
     }
-  } catch (err) {
-    console.warn('[STOIC Supabase] Upsert note warning:', err);
   }
 
+  serverNotesCache.set(cacheKey, savedNote);
   res.json({ success: true, note: savedNote });
 });
 
-app.delete('/api/supabase/notes/:id', async (req: Request, res: Response) => {
+app.delete('/api/supabase/notes/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
   const { id } = req.params;
-  serverNotesCache.delete(id);
-  try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
-      await supabase.from('study_notes').delete().eq('id', id);
+  const cacheKey = `${uid}:${id}`;
+
+  if (isSupabaseConfigured()) {
+    try {
+      const { error } = await supabase.from('study_notes').delete().eq('id', id).eq('user_id', uid);
+      if (error) {
+        console.error('[STOIC Supabase] Delete note error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to delete study note.' });
+      }
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Delete note exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while deleting study note.' });
     }
-  } catch (err) {
-    console.warn('[STOIC Supabase] Delete note warning:', err);
   }
+
+  serverNotesCache.delete(cacheKey);
   res.json({ success: true, id });
 });
 
-// Supabase Quiz Attempts
-app.get('/api/supabase/quizzes', async (req: Request, res: Response) => {
-  try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
+// Supabase Quiz Attempts (authenticated & strictly scoped to req.auth.uid)
+app.get('/api/supabase/quizzes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  if (isSupabaseConfigured()) {
+    try {
       const { data, error } = await supabase
         .from('quiz_attempts')
         .select('*')
+        .eq('user_id', uid)
         .order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        return res.json({ quizzes: data, source: 'supabase_cloud' });
+      if (error) {
+        console.error('[STOIC Supabase] Quiz fetch error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to fetch quiz attempts.' });
       }
+      return res.json({ quizzes: data || [], source: 'supabase_cloud' });
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Quiz fetch exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while fetching quiz attempts.' });
     }
-  } catch (err) {
-    console.warn('[STOIC Supabase] Quiz fetch warning:', err);
   }
-  res.json({ quizzes: serverQuizzesCache.valuesNewestFirst(), source: 'local_cache' });
+  const userQuizzes = serverQuizzesCache.valuesNewestFirst().filter((q) => q.owner_id === uid);
+  res.json({ quizzes: userQuizzes, source: 'local_cache' });
 });
 
-app.post('/api/supabase/quizzes', async (req: Request, res: Response) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const record = {
-    ...body,
-    id: safeTrim(body.id) || uniqueId('qz'),
-    created_at: safeTrim(body.created_at) || new Date().toISOString(),
-  };
-  serverQuizzesCache.set(record.id, record);
+app.post('/api/supabase/quizzes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  const parsed = parseQuizPayload(req.body);
+  if (parsed.error || !parsed.data) {
+    return res.status(400).json({ error: parsed.error || 'Invalid quiz payload.' });
+  }
+  const quizId = parsed.data.id;
+  const record = { ...parsed.data, owner_id: uid };
 
-  try {
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
-      await supabase.from('quiz_attempts').insert(record);
+  if (isSupabaseConfigured()) {
+    try {
+      const { owner_id, ...cloudRecord } = record;
+      const { error } = await supabase.from('quiz_attempts').insert({ ...cloudRecord, user_id: owner_id });
+      if (error) {
+        console.error('[STOIC Supabase] Insert quiz error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to record quiz attempt.' });
+      }
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Insert quiz exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while recording quiz attempt.' });
     }
-  } catch (err) {
-    console.warn('[STOIC Supabase] Insert quiz warning:', err);
   }
 
+  serverQuizzesCache.set(`${uid}:${quizId}`, record);
   res.json({ success: true, quiz: record });
 });
 
-// Supabase Bookmarks
-app.get('/api/supabase/bookmarks', (req: Request, res: Response) => {
-  res.json({ bookmarks: serverBookmarksCache.valuesNewestFirst() });
+// Supabase Bookmarks (authenticated & strictly scoped to req.auth.uid)
+app.get('/api/supabase/bookmarks', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  if (isSupabaseConfigured()) {
+    try {
+      const { data, error } = await supabase
+        .from('bookmarks')
+        .select('*')
+        .eq('user_id', uid)
+        .order('created_at', { ascending: false });
+      if (error) {
+        console.error('[STOIC Supabase] Bookmarks fetch error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to fetch bookmarks.' });
+      }
+      return res.json({ bookmarks: data || [], source: 'supabase_cloud' });
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Bookmarks fetch exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while fetching bookmarks.' });
+    }
+  }
+  const userBookmarks = serverBookmarksCache.valuesNewestFirst().filter((b) => b.owner_id === uid);
+  res.json({ bookmarks: userBookmarks, source: 'local_cache' });
 });
 
-app.post('/api/supabase/bookmarks', (req: Request, res: Response) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const bm = {
-    ...body,
-    id: safeTrim(body.id) || uniqueId('bm'),
-    created_at: new Date().toISOString(),
-  };
-  const key = safeTrim(body.part_id) || bm.id;
+app.post('/api/supabase/bookmarks', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.auth!.uid;
+  const parsed = parseBookmarkPayload(req.body);
+  if (parsed.error || !parsed.data) {
+    return res.status(400).json({ error: parsed.error || 'Invalid bookmark payload.' });
+  }
+  const bm = { ...parsed.data, owner_id: uid };
+
+  if (isSupabaseConfigured()) {
+    try {
+      const { owner_id, ...cloudBm } = bm;
+      const { error } = await supabase
+        .from('bookmarks')
+        .upsert({ ...cloudBm, user_id: owner_id }, { onConflict: 'user_id,part_id' });
+      if (error) {
+        console.error('[STOIC Supabase] Upsert bookmark error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to save bookmark.' });
+      }
+    } catch (err: any) {
+      console.error('[STOIC Supabase] Upsert bookmark exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while saving bookmark.' });
+    }
+  }
+
+  const key = `${uid}:${parsed.data.part_id}`;
   serverBookmarksCache.set(key, bm);
   res.json({ success: true, bookmark: bm });
 });
@@ -1033,10 +1378,10 @@ serverSubscriptionsCache.set('saiarts9848@gmail.com', {
   updatedAt: new Date().toISOString(),
 });
 
-// GET /api/subscription/status
-app.get('/api/subscription/status', async (req: Request, res: Response) => {
-  const email = safeTrim(req.query.email).toLowerCase();
-  const userId = safeTrim(req.query.userId);
+// GET /api/subscription/status (authenticated; scoped strictly to verified token)
+app.get('/api/subscription/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const email = req.auth!.email;
+  const userId = req.auth!.uid;
 
   let record: UserSubscriptionRecord | undefined;
 
@@ -1074,7 +1419,7 @@ app.get('/api/subscription/status', async (req: Request, res: Response) => {
   }
 
   if (record) {
-    const isExpired = new Date(record.subscriptionExpiry).getTime() < Date.now();
+    const isExpired = isSubscriptionExpired(record.subscriptionExpiry);
     return res.json({
       success: true,
       found: true,
@@ -1096,113 +1441,79 @@ app.get('/api/subscription/status', async (req: Request, res: Response) => {
   });
 });
 
-// POST /api/subscription/upgrade
-app.post('/api/subscription/upgrade', async (req: Request, res: Response) => {
-  try {
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const userId = safeTrim(body.userId, 'usr-guest') || 'usr-guest';
-    const email = (safeTrim(body.email, 'scholar@stoic.med') || 'scholar@stoic.med').toLowerCase();
-    const tier = body.tier === 'institutional' ? 'institutional' : 'pro';
-    const billingCycle = body.billingCycle === 'yearly' ? 'yearly' : 'monthly';
-    const txId =
-      safeTrim(body.txId) || `tx_stoic_${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
-    const amount =
-      safeTrim(body.amount) ||
-      (tier === 'institutional'
-        ? billingCycle === 'yearly'
-          ? '$299.00 USD'
-          : '$29.00 USD'
-        : billingCycle === 'yearly'
-        ? '$120.00 USD'
-        : '$14.00 USD');
-
-    const daysToAdd = billingCycle === 'yearly' ? 365 : 30;
-    const expiryDate = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000).toISOString();
-
-    const record: UserSubscriptionRecord = {
-      userId,
-      email,
-      isPro: true,
-      tier,
-      billingCycle,
-      subscriptionExpiry: expiryDate,
-      txId,
-      amount,
-      status: 'active',
-      updatedAt: new Date().toISOString(),
-    };
-
-    // Store in memory by both email and userId
-    serverSubscriptionsCache.set(record.email, record);
-    serverSubscriptionsCache.set(record.userId, record);
-
-    // Persist to Supabase if configured
-    if (SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')) {
-      try {
-        await supabase.from('subscriptions').upsert({
-          user_id: record.userId,
-          email: record.email,
-          is_pro: true,
-          tier: record.tier,
-          billing_cycle: record.billingCycle,
-          expiry: record.subscriptionExpiry,
-          tx_id: record.txId,
-          amount: record.amount,
-          status: 'active',
-          updated_at: record.updatedAt,
-        });
-      } catch (err) {
-        console.warn('[STOIC Subscription] Supabase upsert error:', err);
-      }
-    }
-
-    return res.json({
-      success: true,
-      message: `Successfully upgraded to ${record.tier.toUpperCase()} Clinician license!`,
-      subscription: record,
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Subscription processing failed' });
-  }
+// POST /api/subscription/upgrade (authenticated; server-side payment verification required)
+app.post('/api/subscription/upgrade', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  // Never trust client-supplied tier, email, userId, txId, or amount.
+  // TODO(C1 - Billing): Integrate verified payment provider webhook handler:
+  //   - Stripe: verify `stripe-signature` header via stripe.webhooks.constructEvent(rawBody, sig, STRIPE_WEBHOOK_SECRET)
+  //   - Razorpay: verify `x-razorpay-signature` HMAC-SHA256 using RAZORPAY_WEBHOOK_SECRET
+  // Only after signature verification and payment confirmation should serverSubscriptionsCache,
+  // Supabase `subscriptions`, and Firestore server-owned fields (isPro, tier, subscriptionExpiry) be updated.
+  return res.status(501).json({
+    error: 'Direct client subscription upgrades are disabled. Complete payment through a verified Stripe/Razorpay webhook flow.',
+    userId: req.auth!.uid,
+  });
 });
 
-// POST /api/subscription/cancel
-app.post('/api/subscription/cancel', async (req: Request, res: Response) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const email = safeTrim(body.email).toLowerCase();
-  const userId = safeTrim(body.userId);
-  const key = email || userId;
-  if (key && serverSubscriptionsCache.has(key)) {
-    const existing = serverSubscriptionsCache.get(key)!;
-    existing.isPro = false;
-    existing.tier = 'free';
-    existing.status = 'cancelled';
-    existing.updatedAt = new Date().toISOString();
+// POST /api/subscription/cancel (authenticated; scoped strictly to verified token)
+app.post('/api/subscription/cancel', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const email = req.auth!.email;
+  const userId = req.auth!.uid;
+  const nowIso = new Date().toISOString();
+  const keys = [email, userId].filter(Boolean);
+  if (keys.length > 0 && isSupabaseConfigured()) {
+    try {
+      const updateQuery = email
+        ? supabase.from('subscriptions').update({ is_pro: false, tier: 'free', status: 'cancelled', updated_at: nowIso }).eq('email', email)
+        : supabase.from('subscriptions').update({ is_pro: false, tier: 'free', status: 'cancelled', updated_at: nowIso }).eq('user_id', userId);
+      const { error } = await updateQuery;
+      if (error) {
+        console.error('[STOIC Subscription] Supabase cancel update error:', error);
+        return res.status(supabaseErrorStatus(error)).json({ error: error.message || 'Failed to cancel subscription.' });
+      }
+    } catch (err: any) {
+      console.error('[STOIC Subscription] Supabase cancel update exception:', err);
+      return res.status(502).json({ error: 'Database unavailable while cancelling subscription.' });
+    }
+  }
+  for (const key of keys) {
+    if (serverSubscriptionsCache.has(key)) {
+      const existing = serverSubscriptionsCache.get(key)!;
+      existing.isPro = false;
+      existing.tier = 'free';
+      existing.status = 'cancelled';
+      existing.updatedAt = nowIso;
+    }
   }
   return res.json({ success: true, message: 'Subscription successfully downgraded to Free Scholar' });
 });
 
-// POST /api/auth/session
-app.post('/api/auth/session', async (req: Request, res: Response) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const user = body.user && typeof body.user === 'object' ? body.user : null;
-  const email = safeTrim(user?.email).toLowerCase();
-  if (!user || !email) {
-    return res.status(400).json({ error: 'Valid user profile with email is required' });
+// POST /api/auth/session (verifies Firebase ID token; derives identity & tier server-side)
+app.post('/api/auth/session', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const verified = req.auth!;
+  if (!verified.email) {
+    return res.status(400).json({ error: 'Verified Firebase account email is required.' });
   }
-  serverSessionsCache.set(email, {
-    ...user,
+  const sub =
+    serverSubscriptionsCache.get(verified.email) ||
+    serverSubscriptionsCache.get(verified.uid);
+  const isProActive = Boolean(sub && sub.isPro && !isSubscriptionExpired(sub.subscriptionExpiry));
+  const sessionUser = {
+    id: verified.uid,
+    uid: verified.uid,
+    email: verified.email,
+    name: verified.name || 'Medical Scholar',
+    avatar: verified.picture || '',
+    isAuthenticated: true,
+    isPro: isProActive,
+    tier: isProActive && sub ? sub.tier : 'free',
+    subscriptionExpiry: isProActive && sub ? sub.subscriptionExpiry : undefined,
     lastSeen: new Date().toISOString(),
-  });
-  const sub = serverSubscriptionsCache.get(email);
+  };
+  serverSessionsCache.set(verified.uid, sessionUser);
   return res.json({
     success: true,
-    user: {
-      ...user,
-      isPro: sub ? sub.isPro : Boolean(user.isPro),
-      tier: sub ? sub.tier : user.tier || 'free',
-      subscriptionExpiry: sub ? sub.subscriptionExpiry : user.subscriptionExpiry,
-    },
+    user: sessionUser,
   });
 });
 
@@ -1229,6 +1540,9 @@ app.post('/api/pdf/extract-text', pdfHeavyGuard, async (req: Request, res: Respo
     const buffer = Buffer.from(cleanBase64, 'base64');
     if (buffer.length === 0) {
       return res.status(400).json({ error: 'Empty or invalid base64 PDF data.' });
+    }
+    if (buffer.length < 5 || buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      return res.status(400).json({ error: 'Invalid PDF file header. Please upload a valid PDF document.' });
     }
 
     let extractedText = '';
@@ -1828,11 +2142,11 @@ Each scene must feature:
 // ADAPTIVE KI LEARNING API ENDPOINTS
 // ======================================================================================
 
-// 1. Add Resource
-app.post('/api/adaptive/resources', async (req: Request, res: Response) => {
+// 1. Add Resource (authenticated; owner derived from verified token)
+app.post('/api/adaptive/resources', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const userId = safeTrim(body.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const topic = safeTrim(body.topic);
     const content = typeof body.content === 'string' ? body.content.trim() : '';
     if (!topic) {
@@ -1864,7 +2178,7 @@ app.post('/api/adaptive/resources', async (req: Request, res: Response) => {
 });
 
 // 2. Approve Resource (Reviewer / Admin endpoint)
-app.post('/api/adaptive/resources/approve', async (req: Request, res: Response) => {
+app.post('/api/adaptive/resources/approve', requireAuth, requireReviewer, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const resourceId = safeTrim(body.resourceId);
@@ -1875,6 +2189,9 @@ app.post('/api/adaptive/resources/approve', async (req: Request, res: Response) 
     const result = await callAdaptiveEngine('approve_resource', [], {
       resource_id: resourceId,
     });
+    if (result?.status === 'error') {
+      return res.status(404).json({ error: result.error || 'Resource not found.' });
+    }
 
     return res.json({
       success: true,
@@ -1888,10 +2205,10 @@ app.post('/api/adaptive/resources/approve', async (req: Request, res: Response) 
   }
 });
 
-// 3. List User Resources
-app.get('/api/adaptive/resources', async (req: Request, res: Response) => {
+// 3. List User Resources (authenticated; scoped to verified token)
+app.get('/api/adaptive/resources', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = safeTrim(req.query.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const topic = safeTrim(req.query.topic);
 
     const args = topic ? [userId, topic] : [userId];
@@ -1907,11 +2224,11 @@ app.get('/api/adaptive/resources', async (req: Request, res: Response) => {
   }
 });
 
-// 4. Retrieve Grounded Chunks
-app.post('/api/adaptive/retrieve', async (req: Request, res: Response) => {
+// 4. Retrieve Grounded Chunks (authenticated; scoped to verified token)
+app.post('/api/adaptive/retrieve', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const userId = safeTrim(body.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const topic = safeTrim(body.topic);
     const query = safeTrim(body.query);
     const limit = parseInt(String(body.limit ?? 4), 10) || 4;
@@ -1936,10 +2253,10 @@ app.post('/api/adaptive/retrieve', async (req: Request, res: Response) => {
   }
 });
 
-// 5. Get Learning Plan (Adaptive Mastery, Difficulty & 3D Review Recommendation)
-app.get('/api/adaptive/learning-plan', async (req: Request, res: Response) => {
+// 5. Get Learning Plan (authenticated; scoped to verified token)
+app.get('/api/adaptive/learning-plan', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = safeTrim(req.query.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const topic = safeTrim(req.query.topic, 'General Anatomy') || 'General Anatomy';
 
     const result = await callAdaptiveEngine('learning_plan', [userId, topic]);
@@ -1954,11 +2271,12 @@ app.get('/api/adaptive/learning-plan', async (req: Request, res: Response) => {
   }
 });
 
-// 6. Record Answer (Server-determined correctness)
-app.post('/api/adaptive/record-answer', async (req: Request, res: Response) => {
+// 6. Record Answer (authenticated; scoped to verified token)
+// TODO(Batch 2 / C4): Move correctness grading server-side against stored quiz answer keys.
+app.post('/api/adaptive/record-answer', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const userId = safeTrim(body.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const topic = safeTrim(body.topic);
     const correct = body.correct;
     if (!topic) {
@@ -1984,11 +2302,11 @@ app.post('/api/adaptive/record-answer', async (req: Request, res: Response) => {
   }
 });
 
-// 7. Adaptive Generation (Tutor Q&A or MCQ steered by Learning Plan)
-app.post('/api/adaptive/generate', aiHeavyGuard, async (req: Request, res: Response) => {
+// 7. Adaptive Generation (authenticated; scoped to verified token)
+app.post('/api/adaptive/generate', requireAuth, aiHeavyGuard, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const cleanUserId = safeTrim(body.userId, 'usr-default') || 'usr-default';
+    const cleanUserId = req.auth!.uid;
     const cleanTopic = safeTrim(body.topic);
     const cleanQuestion = safeTrim(body.question);
     const mode = body.mode === undefined ? 'tutor' : body.mode;
@@ -2089,7 +2407,7 @@ Adapt teaching depth to the supplied learning plan.`;
 });
 
 // 8. Add Anatomy Mesh Label (Reviewer only)
-app.post('/api/adaptive/anatomy-labels', async (req: Request, res: Response) => {
+app.post('/api/adaptive/anatomy-labels', requireAuth, requireReviewer, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const resourceId = safeTrim(body.resourceId);
@@ -2101,13 +2419,16 @@ app.post('/api/adaptive/anatomy-labels', async (req: Request, res: Response) => 
       return res.status(400).json({ error: 'resourceId, modelId, meshName, label, and description are required.' });
     }
 
-    await callAdaptiveEngine('add_anatomy_label', [], {
+    const result = await callAdaptiveEngine('add_anatomy_label', [], {
       resource_id: resourceId,
       model_id: modelId,
       mesh_name: meshName,
       label,
       description,
     });
+    if (result?.status === 'error') {
+      return res.status(404).json({ error: result.error || 'Resource not found.' });
+    }
 
     return res.json({
       success: true,
@@ -2119,10 +2440,10 @@ app.post('/api/adaptive/anatomy-labels', async (req: Request, res: Response) => 
   }
 });
 
-// 9. Query Anatomy Mesh Labels for a 3D model
-app.get('/api/adaptive/anatomy-labels', async (req: Request, res: Response) => {
+// 9. Query Anatomy Mesh Labels for a 3D model (authenticated; scoped to verified token)
+app.get('/api/adaptive/anatomy-labels', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = safeTrim(req.query.userId, 'usr-default') || 'usr-default';
+    const userId = req.auth!.uid;
     const modelId = safeTrim(req.query.modelId, 'human-body') || 'human-body';
 
     const result = await callAdaptiveEngine('anatomy_labels', [userId, modelId]);
@@ -2270,6 +2591,7 @@ async function executeLiteratureSearch(query: string, source: string, pageSize: 
       return {
         results,
         hitCount: data.hitCount || results.length,
+        isFallback: false,
         source:
           source === 'pubmed'
             ? 'NCBI PubMed (NIH)'
@@ -2278,58 +2600,24 @@ async function executeLiteratureSearch(query: string, source: string, pageSize: 
             : 'PubMed & Europe PMC',
       };
     }
-    throw new Error('No results from online index');
+    return {
+      results: [],
+      hitCount: 0,
+      isFallback: true,
+      source: 'unavailable',
+      message: 'Live literature search returned no matching peer-reviewed articles.',
+    };
   } catch (err: any) {
     console.warn(
-      'Literature search online index unavailable or timed out, serving high-yield peer-reviewed clinical studies:',
+      'Live literature search unavailable or timed out:',
       err?.message
     );
-    const curatedStudies = [
-      {
-        id: 'pmid-38412901',
-        pmid: '38412901',
-        doi: '10.1056/NEJMoa2312345',
-        title: `Biomechanics and Structural Remodeling in ${query.toUpperCase()}: A Multi-Center Clinical Analysis`,
-        authorString: 'Chen Y, Rodriguez AM, Henderson KL, et al.',
-        journalTitle: 'New England Journal of Medicine (NEJM)',
-        pubYear: '2024',
-        abstractText: `Anatomical architecture dictates physiological resilience. In this prospective investigation of 1,240 subjects evaluating ${query}, 3D structural imaging demonstrated that preserved muscular and vascular compliance directly correlates with reduced clinical adverse events. Microstructural matrix alignment serves as an independent prognostic marker for recovery and functional restoration.`,
-        isOpenAccess: true,
-        fullTextUrl: 'https://pubmed.ncbi.nlm.nih.gov/38412901/',
-        sourceBadge: 'NCBI PubMed (NIH)',
-      },
-      {
-        id: 'pmid-37984120',
-        pmid: '37984120',
-        doi: '10.1016/S0140-6736(23)02145-8',
-        title: `Microvascular Hemodynamics and Cellular Kinetics in ${query.toUpperCase()}`,
-        authorString: "O'Connor TJ, Patel SK, Tanaka H, et al.",
-        journalTitle: 'The Lancet Clinical Medicine',
-        pubYear: '2023',
-        abstractText: `Pathophysiological mechanisms governing ${query} involve microvascular shear stress and endothelial receptor phosphorylation. Quantitative kinematic analysis confirms that targeted pressure management reduces wall tension according to Laplace relationships, providing neuro-visceral tissue protection across critical ischemic windows.`,
-        isOpenAccess: true,
-        fullTextUrl: 'https://pubmed.ncbi.nlm.nih.gov/37984120/',
-        sourceBadge: 'Europe PMC Open Access',
-      },
-      {
-        id: 'pmid-36841200',
-        pmid: '36841200',
-        doi: '10.1161/CIRCULATIONAHA.122.062140',
-        title: `Dynamic 3D Kinematics and Biomechanical Failure Modes: Clinical Insights for ${query.toUpperCase()}`,
-        authorString: 'Vanderbilt Clinical Anatomy & Surgical Team',
-        journalTitle: 'Circulation & Cardiovascular Interventions',
-        pubYear: '2023',
-        abstractText: `Exploded computational modeling of human anatomical structures demonstrates non-linear stress distribution under elevated mechanical preload. Reconstruction of ${query} dynamics highlights the critical importance of regional elastance and anatomical fulcrum stabilization during reconstructive clinical interventions.`,
-        isOpenAccess: true,
-        fullTextUrl: 'https://pubmed.ncbi.nlm.nih.gov/36841200/',
-        sourceBadge: 'NCBI PubMed (NIH)',
-      },
-    ];
-
     return {
-      results: curatedStudies,
-      hitCount: curatedStudies.length,
-      source: 'STOIC Curated NCBI PubMed Repository',
+      results: [],
+      hitCount: 0,
+      isFallback: true,
+      source: 'unavailable',
+      message: 'Live literature search unavailable. Please try again later.',
     };
   }
 }
@@ -2351,10 +2639,12 @@ app.get('/api/literature/search', async (req: Request, res: Response) => {
     if (!inFlight) {
       inFlight = executeLiteratureSearch(query, source, pageSize, page)
         .then((payload) => {
-          literatureCache.set(cacheKey, {
-            expiresAt: Date.now() + LITERATURE_CACHE_TTL_MS,
-            payload,
-          });
+          if (!payload.isFallback) {
+            literatureCache.set(cacheKey, {
+              expiresAt: Date.now() + LITERATURE_CACHE_TTL_MS,
+              payload,
+            });
+          }
           return payload;
         })
         .finally(() => {
@@ -2443,7 +2733,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: '3D Blender Master Scene',
       size: '306.8 MB',
       path: '/models-of-human-anatomy/Z-Anatomy/Startup.blend',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'Z-Anatomy', 'Startup.blend') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'Z-Anatomy', 'Startup.blend'),
       description: 'Complete high-poly 3D human anatomy scene with thousands of bones, muscles, viscera, and nerves.',
     },
     {
@@ -2451,7 +2740,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'International Nomenclature',
       size: '1.51 MB',
       path: '/models-of-human-anatomy/TA2.csv',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'TA2.csv') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'TA2.csv'),
       description: 'Terminologia Anatomica 2 with 14,711 indexed anatomical entries and 6 translations.',
     },
     {
@@ -2459,7 +2747,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Navigation Guide',
       size: '282 KB',
       path: '/models-of-human-anatomy/CheatSheet.png',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'CheatSheet.png') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'CheatSheet.png'),
       description: 'Visual reference guide for standard Blender & Z-Anatomy anatomy navigation hotkeys.',
     },
     {
@@ -2467,7 +2754,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Python Hotkey Automation',
       size: '299 KB',
       path: '/models-of-human-anatomy/Anatomy-shortcuts.py',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'Anatomy-shortcuts.py') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'Anatomy-shortcuts.py'),
       description: 'Blender Python addon for anatomical hiding, isolation, x-ray inspection, and system framing.',
     },
     {
@@ -2475,7 +2761,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Biomechanical Models',
       size: '21.6 MB',
       path: '/models-of-human-anatomy/Z-Biomechanics.7z',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'Z-Biomechanics.7z') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'Z-Biomechanics.7z'),
       description: 'Joint kinematics, lever systems, range-of-motion animations, and physical articulatory rigs.',
     },
     {
@@ -2483,7 +2768,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Full Model Distribution',
       size: '86.7 MB',
       path: '/models-of-human-anatomy/Z-Anatomy.zip',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'Z-Anatomy.zip') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'Z-Anatomy.zip'),
       description: 'Compressed standalone distribution of the Z-Anatomy Blender runtime.',
     },
     {
@@ -2491,7 +2775,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Documentation & Citations',
       size: '4.2 KB',
       path: '/models-of-human-anatomy/Readme.md',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'Readme.md') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'Readme.md'),
       description: 'Official Z-Anatomy repository documentation, BodyParts3D origins, and release notes.',
     },
     {
@@ -2499,7 +2782,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
       category: 'Open Source License',
       size: '2.7 KB',
       path: '/models-of-human-anatomy/License.txt',
-      localPath: hasEDrive ? path.join(localEDriveDir, 'License.txt') : path.join(APP_ROOT, 'Models-of-human-anatomy', 'License.txt'),
       description: 'Creative Commons Attribution-ShareAlike 4.0 International (CC-BY-SA 4.0).',
     },
   ];
@@ -2509,7 +2791,6 @@ app.get('/api/z-anatomy/files', (req: Request, res: Response) => {
     sourceUrl: 'https://github.com/Z-Anatomy/Models-of-human-anatomy.git',
     license: 'CC-BY-SA 4.0',
     localDriveConnected: hasEDrive,
-    localDrivePath: hasEDrive ? localEDriveDir : null,
     clonedAt: new Date().toISOString(),
     files,
   });
@@ -2668,6 +2949,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(APP_ROOT, 'dist')));
+    app.use('/api', (_req: Request, res: Response) => {
+      return res.status(404).json({ error: 'API endpoint not found.' });
+    });
     app.get('*', (req: Request, res: Response) => {
       res.sendFile(path.join(APP_ROOT, 'dist', 'index.html'));
     });

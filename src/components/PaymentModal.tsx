@@ -16,7 +16,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { UserProfile, saveUserToStorage } from '../utils/userStore';
-import { syncUserProfileToFirestore } from '../utils/firebase';
+import { getAuthHeaders, syncUserProfileToFirestore } from '../utils/firebase';
 import { safeFetchJson } from '../utils/safeFetch';
 
 interface PaymentModalProps {
@@ -154,70 +154,80 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setIsProcessing(true);
 
     setTimeout(async () => {
-      if (cleanCard === '4000000000000002') {
-        setIsProcessing(false);
-        setErrorMessage('Card declined (Simulated decline code: 2005 - Insufficient sandbox funds). Try test card 4242 4242 4242 4242.');
-        return;
-      }
-
-      const txId = `tx_stoic_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-      const now = new Date();
-      const planName = selectedTier === 'institutional' ? 'Institutional Pass' : 'STOIC PRO Clinician';
-      const amount = selectedTier === 'institutional'
-        ? (billingCycle === 'yearly' ? '$299.00 USD' : '$29.00 USD')
-        : (billingCycle === 'yearly' ? '$120.00 USD' : '$14.00 USD');
-
-      const targetEmail = scholarEmail.trim().toLowerCase() || currentUser.email || 'scholar@stoic.med';
-      const daysToAdd = billingCycle === 'yearly' ? 365 : 30;
-      const expiryIso = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000).toISOString();
-
-      // 1. Sync directly to Centralized Server Store & Supabase
-      const upgradeRes = await safeFetchJson('/api/subscription/upgrade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        timeoutMs: 10000,
-        body: JSON.stringify({
-          userId: currentUser.id || 'usr-guest',
-          email: targetEmail,
-          tier: selectedTier,
-          billingCycle,
-          txId,
-          amount,
-        }),
-      });
-      if (!upgradeRes.ok && upgradeRes.error) {
-        console.warn('Backend subscription upgrade sync fallback:', upgradeRes.error);
-      }
-
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        email: targetEmail,
-        isPro: true,
-        tier: selectedTier,
-        subscriptionExpiry: expiryIso,
-        points: (currentUser.points || 0) + 500,
-      };
-
-      saveUserToStorage(updatedUser);
-      onUpdateUser(updatedUser);
-
-      // Persist to Cloud Firestore
       try {
-        await syncUserProfileToFirestore(updatedUser);
-      } catch (err) {
-        console.warn('Firestore sync optional:', err);
+        if (cleanCard === '4000000000000002') {
+          setErrorMessage('Card declined (Simulated decline code: 2005 - Insufficient sandbox funds). Try test card 4242 4242 4242 4242.');
+          return;
+        }
+
+        const authHeaders = await getAuthHeaders();
+        if (!authHeaders.Authorization) {
+          setErrorMessage('Please sign in with a verified account before upgrading your subscription.');
+          return;
+        }
+
+        // Server verifies payment via Stripe/Razorpay webhook; never trust client-supplied tier/txId/amount
+        const upgradeRes = await safeFetchJson<{ success?: boolean; error?: string }>('/api/subscription/upgrade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          timeoutMs: 10000,
+          body: JSON.stringify({}),
+        });
+        if (!upgradeRes.ok || !upgradeRes.data?.success) {
+          setErrorMessage(
+            upgradeRes.error ||
+              upgradeRes.data?.error ||
+              'Subscription upgrades require verified server-side payment confirmation.'
+          );
+          return;
+        }
+
+        // Refresh authoritative status from server after verified upgrade
+        const statusRes = await safeFetchJson<any>('/api/subscription/status', {
+          headers: authHeaders,
+          timeoutMs: 8000,
+        });
+        if (!statusRes.ok || !statusRes.data?.isPro) {
+          setErrorMessage('Upgrade could not be confirmed by the subscription server.');
+          return;
+        }
+
+        const updatedUser: UserProfile = {
+          ...currentUser,
+          isPro: true,
+          tier: statusRes.data.tier || 'pro',
+          subscriptionExpiry: statusRes.data.subscriptionExpiry,
+        };
+
+        saveUserToStorage(updatedUser);
+        onUpdateUser(updatedUser);
+
+        try {
+          await syncUserProfileToFirestore(updatedUser);
+        } catch (err) {
+          console.warn('Firestore sync optional:', err);
+        }
+
+        const serverTier = statusRes.data.tier === 'institutional' ? 'Institutional Pass' : 'STOIC PRO Clinician';
+        const serverAmount =
+          typeof statusRes.data.amount === 'string' && statusRes.data.amount
+            ? statusRes.data.amount
+            : '';
+
+        setReceiptData({
+          txId: statusRes.data.txId || 'server-verified',
+          timestamp: new Date().toLocaleString(),
+          tierName: serverTier,
+          amount: serverAmount,
+          cardLast4: cleanCard.slice(-4),
+        });
+
+        setStep('receipt');
+      } catch (err: any) {
+        setErrorMessage(err?.message || 'Payment processing failed. Please try again.');
+      } finally {
+        setIsProcessing(false);
       }
-
-      setReceiptData({
-        txId,
-        timestamp: now.toLocaleString(),
-        tierName: planName,
-        amount,
-        cardLast4: cleanCard.slice(-4),
-      });
-
-      setIsProcessing(false);
-      setStep('receipt');
     }, 1200);
   };
 
@@ -232,10 +242,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setRestoreSuccess(null);
 
     try {
-      const res = await safeFetchJson<any>(
-        `/api/subscription/status?email=${encodeURIComponent(restoreEmail.trim().toLowerCase())}`,
-        { timeoutMs: 10000 }
-      );
+      const authHeaders = await getAuthHeaders();
+      if (!authHeaders.Authorization) {
+        setErrorMessage('Please sign in first to restore your subscription status.');
+        return;
+      }
+      const res = await safeFetchJson<any>('/api/subscription/status', {
+        headers: authHeaders,
+        timeoutMs: 10000,
+      });
       if (res.ok && res.data) {
         const data = res.data;
         if (data.success && data.found && data.isPro) {
@@ -276,11 +291,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     saveUserToStorage(updatedUser);
     onUpdateUser(updatedUser);
 
+    const authHeaders = await getAuthHeaders();
     await safeFetchJson('/api/subscription/cancel', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       timeoutMs: 8000,
-      body: JSON.stringify({ email: currentUser.email, userId: currentUser.id }),
+      body: JSON.stringify({}),
     });
 
     try {
@@ -317,6 +333,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="Close payment modal"
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -555,7 +572,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
           )}
 
-          {step === 'checkout' && (
+          {modalMode === 'upgrade' && step === 'checkout' && (
             <div className="max-w-xl mx-auto space-y-6">
               <div className="flex items-center justify-between">
                 <button
@@ -752,7 +769,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
           )}
 
-          {step === 'receipt' && receiptData && (
+          {modalMode === 'upgrade' && step === 'receipt' && receiptData && (
             <div className="max-w-lg mx-auto space-y-6">
               <div className="text-center space-y-2">
                 <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-2 shadow-inner">

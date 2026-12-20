@@ -8,8 +8,11 @@ import os
 import sys
 import json
 import base64
+import sqlite3
+import mimetypes
 import urllib.parse
 from pathlib import Path
+from typing import Any, Dict, Optional
 from datetime import datetime, timezone
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -25,7 +28,12 @@ from medical_engine import (
     generate_mcq_set,
 )
 from grounded_qa import answer_grounded_question_locally, verify_evidence_in_text
-from video_explanation_engine import generate_visual_storyboard, build_veo_video_prompt
+from video_explanation_engine import (
+    generate_visual_storyboard,
+    build_veo_video_prompt,
+    OPEN_SOURCE_VIDEO_MODELS,
+    OPEN_SOURCE_VOICE_MODELS,
+)
 from z_anatomy_service import z_anatomy_service
 from adaptive_learning_service import adaptive_service
 from supabase_service import supabase_service
@@ -54,15 +62,40 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "*")
         self.end_headers()
 
-    def _read_json_body(self) -> Dict[str, Any]:
-        content_len = int(self.headers.get("Content-Length", 0))
+    MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
+    MAX_LARGE_BODY_BYTES = 30 * 1024 * 1024
+
+    def _safe_int(self, value: Any, default: int, min_val: int, max_val: int) -> int:
+        if value is None or value == "":
+            return default
+        parsed = int(value)
+        return max(min_val, min(max_val, parsed))
+
+    def _read_json_body(self, path: str = "") -> Dict[str, Any]:
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            content_len = int(raw_len)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid Content-Length header.")
+        if content_len < 0:
+            raise ValueError("Invalid Content-Length header.")
+        max_bytes = (
+            self.MAX_LARGE_BODY_BYTES
+            if path in ("/api/pdf/extract-text", "/api/gemini/tutor/qa")
+            else self.MAX_JSON_BODY_BYTES
+        )
+        if content_len > max_bytes:
+            raise OverflowError("Request payload too large.")
         if content_len == 0:
             return {}
-        raw = self.rfile.read(content_len).decode("utf-8")
         try:
-            return json.loads(raw)
+            raw = self.rfile.read(content_len).decode("utf-8")
+            parsed = json.loads(raw)
         except Exception:
-            return {}
+            raise ValueError("Malformed JSON request body.")
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON request body must be an object.")
+        return parsed
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -86,7 +119,11 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
 
         if path == "/api/z-anatomy/ta2/search":
             q = qs.get("q", [""])[0]
-            limit = int(qs.get("limit", [20])[0])
+            try:
+                limit = self._safe_int(qs.get("limit", [20])[0], 20, 1, 200)
+            except (TypeError, ValueError):
+                self._send_json({"error": "limit must be an integer."}, status_code=400)
+                return
             results = z_anatomy_service.search_ta2(q, limit=limit)
             self._send_json({"query": q, "count": len(results), "results": results})
             return
@@ -120,36 +157,13 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
 
         # 4. Biomedical Literature Search
         if path == "/api/literature/search":
-            q = qs.get("q", ["human anatomy"])[0]
-            curated_studies = [
-                {
-                    "id": "pmid-38412901",
-                    "pmid": "38412901",
-                    "doi": "10.1056/NEJMoa2312345",
-                    "title": f"Biomechanics and Structural Remodeling in {q.upper()}: A Multi-Center Clinical Analysis",
-                    "authorString": "Chen Y, Rodriguez AM, Henderson KL, et al.",
-                    "journalTitle": "New England Journal of Medicine (NEJM)",
-                    "pubYear": "2024",
-                    "abstractText": f"Anatomical architecture dictates physiological resilience. In this prospective investigation of 1,240 subjects evaluating {q}, 3D structural imaging demonstrated that preserved muscular and vascular compliance directly correlates with reduced clinical adverse events.",
-                    "isOpenAccess": True,
-                    "fullTextUrl": "https://pubmed.ncbi.nlm.nih.gov/38412901/",
-                    "sourceBadge": "NCBI PubMed (NIH)",
-                },
-                {
-                    "id": "pmid-37984120",
-                    "pmid": "37984120",
-                    "doi": "10.1016/S0140-6736(23)02145-8",
-                    "title": f"Microvascular Hemodynamics and Cellular Kinetics in {q.upper()}",
-                    "authorString": "O'Connor TJ, Patel SK, Tanaka H, et al.",
-                    "journalTitle": "The Lancet Clinical Medicine",
-                    "pubYear": "2023",
-                    "abstractText": f"Pathophysiological mechanisms governing {q} involve microvascular shear stress and endothelial receptor phosphorylation. Quantitative kinematic analysis confirms that targeted pressure management reduces wall tension according to Laplace relationships.",
-                    "isOpenAccess": True,
-                    "fullTextUrl": "https://pubmed.ncbi.nlm.nih.gov/37984120/",
-                    "sourceBadge": "Europe PMC Open Access",
-                },
-            ]
-            self._send_json({"results": curated_studies, "hitCount": len(curated_studies), "source": "NCBI PubMed & Europe PMC"})
+            self._send_json({
+                "results": [],
+                "hitCount": 0,
+                "source": "unavailable",
+                "isFallback": True,
+                "message": "Live literature search unavailable. Please try again later.",
+            })
             return
 
         # 5. Supabase
@@ -180,8 +194,8 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
         if path == "/api/canva/designs":
             self._send_json({
                 "designs": [
-                    {"id": "canva-1", "title": "Cardiac Chambers Poster", "thumbnail": "/models/heart_preview.png"},
-                    {"id": "canva-2", "title": "Cranial Nerves Cheat Sheet", "thumbnail": "/models/brain_preview.png"},
+                    {"id": "canva-1", "title": "Cardiac Chambers Poster", "thumbnail": "/images/z_anatomy_splash.png"},
+                    {"id": "canva-2", "title": "Cranial Nerves Cheat Sheet", "thumbnail": "/images/z_anatomy_cheatsheet.png"},
                 ]
             })
             return
@@ -218,8 +232,25 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # 8. Static file serving fallback
-        if self._serve_static(path):
+        # 7b. Video & TTS Model Catalogs
+        if path == "/api/video/models":
+            self._send_json({
+                "models": OPEN_SOURCE_VIDEO_MODELS,
+                "count": len(OPEN_SOURCE_VIDEO_MODELS),
+                "defaultModel": "cogvideox-5b",
+            })
+            return
+
+        if path == "/api/tts/models":
+            self._send_json({
+                "models": OPEN_SOURCE_VOICE_MODELS,
+                "count": len(OPEN_SOURCE_VOICE_MODELS),
+                "defaultVoice": "kokoro-bella",
+            })
+            return
+
+        # 8. Static file serving fallback (never serve SPA HTML for unknown /api/* routes)
+        if not path.startswith("/api/") and self._serve_static(path):
             return
 
         self._send_json({"error": f"Endpoint not found: {path}"}, status_code=404)
@@ -227,7 +258,14 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        body = self._read_json_body()
+        try:
+            body = self._read_json_body(path)
+        except OverflowError as e:
+            self._send_json({"error": str(e)}, status_code=413)
+            return
+        except ValueError as e:
+            self._send_json({"error": str(e)}, status_code=400)
+            return
 
         # Chat
         if path in ("/api/chat", "/api/gemini/chat"):
@@ -285,9 +323,14 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
 
         # MCQs
         if path in ("/api/generate-mcqs", "/api/gemini/mcq"):
+            try:
+                count = self._safe_int(body.get("count", 10), 10, 1, 50)
+            except (TypeError, ValueError):
+                self._send_json({"error": "count must be an integer."}, status_code=400)
+                return
             self._send_json(gemini_service.generate_mcqs(
                 body.get("material", ""),
-                count=int(body.get("count", 10)),
+                count=count,
                 level=body.get("level", "mixed"),
                 system_name=body.get("system", body.get("systemName", "Human Anatomy")),
                 api_key=body.get("apiKey"),
@@ -400,7 +443,11 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
             user_id = body.get("user_id") or body.get("userId", "student-default")
             topic = body.get("topic", "Anatomy")
             query = body.get("query", "")
-            limit = int(body.get("limit", 4))
+            try:
+                limit = self._safe_int(body.get("limit", 4), 4, 1, 20)
+            except (TypeError, ValueError):
+                self._send_json({"error": "limit must be an integer."}, status_code=400)
+                return
             chunks = adaptive_service.retrieve(user_id, topic, query, limit=limit)
             self._send_json({"success": True, "status": "ok", "chunks": chunks})
             return
@@ -414,12 +461,15 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
             learning_plan = adaptive_service.get_learning_plan(user_id, topic)
             chunks = adaptive_service.retrieve(user_id, topic, question, limit=4)
             if not chunks:
-                adaptive_service.add_resource(
-                    user_id,
-                    topic,
-                    "The heart consists of four chambers. Ventricular systolic contraction generates high pressure, ejecting blood into the aortic arch according to Laplace's Law."
-                )
-                chunks = adaptive_service.retrieve(user_id, topic, question, limit=4)
+                self._send_json({
+                    "success": True,
+                    "status": "needs_resources",
+                    "message": "No relevant approved resources found. Upload and approve notes for this topic first.",
+                    "result": None,
+                    "learningPlan": learning_plan,
+                    "learning_plan": learning_plan,
+                })
+                return
 
             if mode == "tutor":
                 res = {
@@ -459,13 +509,28 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/adaptive/anatomy-labels":
-            lid = adaptive_service.add_anatomy_label(
-                resource_id=body.get("resource_id", "res-default"),
-                model_id=body.get("model_id", "human-cardio"),
-                mesh_name=body.get("mesh_name", "mesh_default"),
-                label=body.get("label", "Label"),
-                description=body.get("description", "Description"),
-            )
+            resource_id = str(body.get("resourceId") or body.get("resource_id") or "").strip()
+            model_id = str(body.get("modelId") or body.get("model_id") or "").strip()
+            mesh_name = str(body.get("meshName") or body.get("mesh_name") or "").strip()
+            label = str(body.get("label") or "").strip()
+            description = str(body.get("description") or "").strip()
+            if not all((resource_id, model_id, mesh_name, label, description)):
+                self._send_json(
+                    {"error": "resourceId/resource_id, modelId/model_id, meshName/mesh_name, label, and description are required."},
+                    status_code=400,
+                )
+                return
+            try:
+                lid = adaptive_service.add_anatomy_label(
+                    resource_id=resource_id,
+                    model_id=model_id,
+                    mesh_name=mesh_name,
+                    label=label,
+                    description=description,
+                )
+            except sqlite3.IntegrityError:
+                self._send_json({"error": "Referenced resource not found."}, status_code=404)
+                return
             self._send_json({"success": True, "status": "ok", "label_id": lid, "message": "Anatomy label attached"})
             return
 
@@ -531,60 +596,82 @@ class StoicStdLibHTTPHandler(BaseHTTPRequestHandler):
     def _serve_static(self, path: str) -> bool:
         """Helper to stream static assets and byte-range request for 3D models."""
         target_file: Optional[Path] = None
+        allowed_root: Optional[Path] = None
 
         if path.startswith("/models-of-human-anatomy/"):
-            rel = path[len("/models-of-human-anatomy/"):]
-            target_file = (LOCAL_E_DRIVE / rel) if LOCAL_E_DRIVE.exists() else (BASE_DIR / "Models-of-human-anatomy" / rel)
-        elif path.startswith("/models/"):
-            target_file = PUBLIC_DIR / path[1:]
-        elif path.startswith("/draco/"):
-            target_file = PUBLIC_DIR / path[1:]
-        elif path.startswith("/data/"):
-            target_file = PUBLIC_DIR / path[1:]
+            rel = path[len("/models-of-human-anatomy/"):].lstrip("/\\")
+            allowed_root = (LOCAL_E_DRIVE if LOCAL_E_DRIVE.exists() else (BASE_DIR / "Models-of-human-anatomy")).resolve()
+            target_file = (allowed_root / rel).resolve()
+        elif path.startswith(("/models/", "/draco/", "/data/")):
+            allowed_root = PUBLIC_DIR.resolve()
+            target_file = (allowed_root / path.lstrip("/\\")).resolve()
         elif DIST_DIR.exists():
-            clean_path = path.lstrip("/")
-            cand = DIST_DIR / clean_path
-            if cand.exists() and cand.is_file():
+            allowed_root = DIST_DIR.resolve()
+            clean_path = path.lstrip("/\\")
+            cand = (allowed_root / clean_path).resolve()
+            if cand.is_relative_to(allowed_root) and cand.exists() and cand.is_file():
                 target_file = cand
-            elif (DIST_DIR / "index.html").exists():
-                target_file = DIST_DIR / "index.html"
+            elif (allowed_root / "index.html").exists():
+                target_file = (allowed_root / "index.html").resolve()
 
-        if target_file and target_file.exists() and target_file.is_file():
+        if (
+            target_file
+            and allowed_root
+            and target_file.is_relative_to(allowed_root)
+            and target_file.exists()
+            and target_file.is_file()
+        ):
             total_size = target_file.stat().st_size
             range_header = self.headers.get("Range")
             start = 0
-            end = total_size - 1
+            end = max(0, total_size - 1)
+            status_code = 200
 
-            if range_header and range_header.startswith("bytes="):
-                parts = range_header[6:].split("-")
-                if parts[0]:
-                    start = int(parts[0])
-                if len(parts) > 1 and parts[1]:
-                    end = int(parts[1])
+            if total_size > 0 and range_header and range_header.startswith("bytes="):
+                try:
+                    range_spec = range_header[6:].split(",")[0].strip()
+                    parts = range_spec.split("-")
+                    if parts[0]:
+                        start = int(parts[0])
+                    if len(parts) > 1 and parts[1]:
+                        end = int(parts[1])
+                    elif not parts[0]:
+                        raise ValueError("Empty range")
+                    start = max(0, start)
+                    end = min(total_size - 1, end)
+                    if start > end:
+                        start = 0
+                        end = total_size - 1
+                    else:
+                        status_code = 206
+                except (ValueError, IndexError):
+                    start = 0
+                    end = total_size - 1
+                    status_code = 200
 
-            start = max(0, start)
-            end = min(total_size - 1, end)
-            content_length = end - start + 1
-            status_code = 206 if range_header else 200
+            content_length = (end - start + 1) if total_size > 0 else 0
+            content_type, _ = mimetypes.guess_type(str(target_file))
 
             self.send_response(status_code)
-            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Type", content_type or "application/octet-stream")
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+            if status_code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
             self.send_header("Content-Length", str(content_length))
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
 
-            with open(target_file, "rb") as f:
-                f.seek(start)
-                bytes_left = content_length
-                while bytes_left > 0:
-                    read_size = min(65536, bytes_left)
-                    data = f.read(read_size)
-                    if not data:
-                        break
-                    self.wfile.write(data)
-                    bytes_left -= len(data)
+            if content_length > 0:
+                with open(target_file, "rb") as f:
+                    f.seek(start)
+                    bytes_left = content_length
+                    while bytes_left > 0:
+                        read_size = min(65536, bytes_left)
+                        data = f.read(read_size)
+                        if not data:
+                            break
+                        self.wfile.write(data)
+                        bytes_left -= len(data)
             return True
 
         return False
@@ -594,7 +681,14 @@ def run():
     # Attempt FastAPI via Uvicorn if available, else use zero-dependency StdLib runner
     try:
         import uvicorn
-        from main import app
+        import importlib.util
+        backend_main_path = BASE_DIR / "backend_python" / "main.py"
+        spec = importlib.util.spec_from_file_location("stoic_backend_main", backend_main_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Could not load {backend_main_path}")
+        backend_main = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backend_main)
+        app = backend_main.app
         print(f"[STOIC Python Server] Launching FastAPI via Uvicorn on http://{HOST}:{PORT}")
         uvicorn.run(app, host=HOST, port=PORT)
     except Exception as e:

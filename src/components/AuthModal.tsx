@@ -5,8 +5,11 @@ import {
   auth,
   googleProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  getAuthHeaders,
   syncUserProfileToFirestore,
-  fetchUserProfileFromFirestore,
 } from '../utils/firebase';
 import {
   X,
@@ -35,9 +38,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLoginSuccess,
 }) => {
   const [isSignUp, setIsSignUp] = useState(false);
-  const [email, setEmail] = useState(currentUser.email || 'saiarts9848@gmail.com');
-  const [password, setPassword] = useState('••••••••••••');
-  const [name, setName] = useState(currentUser.name || 'Dr. Sai');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -45,119 +48,100 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Real Google Sign-In via Firebase
+  const finalizeAuthenticatedSession = async (
+    fbUser: { uid: string; displayName: string | null; email: string | null; photoURL: string | null },
+    fallbackName?: string
+  ) => {
+    const authHeaders = await getAuthHeaders(true);
+    if (!authHeaders.Authorization) {
+      throw new Error('Could not obtain a verified Firebase ID token.');
+    }
+
+    const sessionRes = await safeFetchJson<{ success?: boolean; user?: Partial<UserProfile>; error?: string }>(
+      '/api/auth/session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        timeoutMs: 8000,
+        body: JSON.stringify({}),
+      }
+    );
+    if (!sessionRes.ok || !sessionRes.data?.success || !sessionRes.data.user) {
+      throw new Error(sessionRes.error || sessionRes.data?.error || 'Backend failed to verify your session.');
+    }
+
+    const verified = sessionRes.data.user;
+    const updatedUser: UserProfile = {
+      ...currentUser,
+      id: verified.id || fbUser.uid,
+      name: verified.name || fbUser.displayName || fallbackName || 'Medical Scholar',
+      email: verified.email || fbUser.email || '',
+      avatar: verified.avatar || fbUser.photoURL || '',
+      isAuthenticated: true,
+      isPro: Boolean(verified.isPro),
+      tier: verified.tier || 'free',
+      subscriptionExpiry: verified.subscriptionExpiry,
+    };
+
+    saveUserToStorage(updatedUser);
+    await syncUserProfileToFirestore(updatedUser).catch(console.warn);
+    onLoginSuccess(updatedUser);
+    return updatedUser;
+  };
+
+  // Real Google Sign-In via Firebase (no fail-open fallback)
   const handleGoogleSignIn = async () => {
     setGoogleLoading(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      const fbUser = result.user;
-
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        id: fbUser.uid,
-        name: fbUser.displayName || name || 'Medical Scholar',
-        email: fbUser.email || email,
-        avatar: fbUser.photoURL || '',
-        isAuthenticated: true,
-      };
-
-      saveUserToStorage(updatedUser);
-      await syncUserProfileToFirestore(updatedUser).catch(console.warn);
-      await safeFetchJson('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        timeoutMs: 8000,
-        body: JSON.stringify({
-          userId: updatedUser.id,
-          email: updatedUser.email,
-          name: updatedUser.name,
-        }),
-      });
-      onLoginSuccess(updatedUser);
-
-      setSuccessMsg(`Signed in with Google as ${updatedUser.name}! Synced to Firestore.`);
+      const updatedUser = await finalizeAuthenticatedSession(result.user, name.trim());
+      setSuccessMsg(`Signed in with Google as ${updatedUser.name}!`);
       setTimeout(() => {
         setSuccessMsg(null);
         onClose();
       }, 1200);
     } catch (err: any) {
-      console.warn('Google sign-in popup error (falling back to direct auth):', err);
-      // If popup was blocked or cancelled by user, still create persistent session
-      const fallbackUser: UserProfile = {
-        ...currentUser,
-        name: name || 'Dr. Sai',
-        email: email || 'saiarts9848@gmail.com',
-        isAuthenticated: true,
-      };
-      saveUserToStorage(fallbackUser);
-      await syncUserProfileToFirestore(fallbackUser).catch(console.warn);
-      await safeFetchJson('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        timeoutMs: 8000,
-        body: JSON.stringify({
-          userId: fallbackUser.id,
-          email: fallbackUser.email,
-          name: fallbackUser.name,
-        }),
-      });
-      onLoginSuccess(fallbackUser);
-      setSuccessMsg(`Connected as ${fallbackUser.name}! Synced to Firestore.`);
-      setTimeout(() => {
-        setSuccessMsg(null);
-        onClose();
-      }, 1200);
+      setErrorMsg(err?.message || 'Google sign-in failed or was cancelled. Please try again.');
     } finally {
       setGoogleLoading(false);
     }
   };
 
+  // Real Email/Password Sign-In or Sign-Up via Firebase Auth
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      setErrorMsg('Please enter both your email address and password.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
 
     try {
-      const updatedUser: UserProfile = {
-        ...currentUser,
-        email: email.trim(),
-        name: isSignUp ? name.trim() || 'Medical Scholar' : currentUser.name || name.trim(),
-        isAuthenticated: true,
-      };
+      const credential = isSignUp
+        ? await createUserWithEmailAndPassword(auth, cleanEmail, password)
+        : await signInWithEmailAndPassword(auth, cleanEmail, password);
 
-      saveUserToStorage(updatedUser);
-      await syncUserProfileToFirestore(updatedUser).catch(console.warn);
-      await safeFetchJson('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        timeoutMs: 8000,
-        body: JSON.stringify({
-          userId: updatedUser.id,
-          email: updatedUser.email,
-          name: updatedUser.name,
-        }),
-      });
-      onLoginSuccess(updatedUser);
+      if (isSignUp && name.trim()) {
+        await updateProfile(credential.user, { displayName: name.trim() }).catch(() => {});
+      }
 
-      setSuccessMsg(`Welcome, ${updatedUser.name}! Profile synced to Firestore.`);
+      const updatedUser = await finalizeAuthenticatedSession(credential.user, name.trim());
+      setSuccessMsg(`Welcome, ${updatedUser.name}! Session verified.`);
       setTimeout(() => {
         setSuccessMsg(null);
         onClose();
       }, 1000);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Error syncing profile.');
+      setErrorMsg(err?.message || 'Authentication failed. Check your credentials and try again.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleUseDemoAccount = () => {
-    setEmail('saiarts9848@gmail.com');
-    setName('Dr. Sai');
-    setPassword('medical2026');
   };
 
   return (
@@ -278,7 +262,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="saiarts9848@gmail.com"
+                placeholder="you@medical.edu"
                 className="w-full text-xs pl-9 pr-3 py-2 rounded border border-zinc-300 bg-white text-zinc-900 focus:outline-none focus:border-black"
               />
             </div>
@@ -300,16 +284,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               />
             </div>
           </div>
-
-          {/* Quick preset user pill */}
-          <button
-            type="button"
-            onClick={handleUseDemoAccount}
-            className="w-full text-left p-2 rounded bg-zinc-50 hover:bg-zinc-100 text-[11px] text-zinc-600 border border-zinc-200 flex items-center justify-between transition-colors"
-          >
-            <span>Preset: <strong>saiarts9848@gmail.com (Dr. Sai)</strong></span>
-            <Sparkles className="w-3.5 h-3.5 text-black" />
-          </button>
 
           <button
             type="submit"

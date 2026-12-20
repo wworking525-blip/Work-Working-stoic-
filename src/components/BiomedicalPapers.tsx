@@ -32,95 +32,15 @@ interface BiomedicalPapersProps {
   onSendToTutor?: (abstract: string, title: string) => void;
 }
 
-const FALLBACK_PAPERS: PaperItem[] = [
-  {
-    id: 'pmid-34012345',
-    pmid: '34012345',
-    doi: '10.1038/s41569-023-00892-1',
-    title: 'Biomechanical determinants of ventricular wall stress and diastolic compliance: Insights from 4D flow MRI',
-    authorString: 'Martinez-Legazpi P, Bermejo J, Benito Y, et al.',
-    journalTitle: 'Nature Reviews Cardiology',
-    pubYear: '2023',
-    abstractText: 'Left ventricular wall stress obeys the Law of Laplace (T = P * r / 2h). In hypertensive heart disease, concentric hypertrophy initially normalizes systolic wall stress, but progressive myocardial fibrosis impairs diastolic relaxation. 4D flow magnetic resonance imaging reveals turbulent kinetic energy dissipation, providing noninvasive quantification of diastolic filling dynamics and early subclinical heart failure with preserved ejection fraction (HFpEF).',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8219401/',
-    sourceBadge: 'NCBI PubMed',
-  },
-  {
-    id: 'pmid-33129871',
-    pmid: '33129871',
-    doi: '10.1016/j.jacc.2022.04.032',
-    title: 'Aortic elastic recoil and the Windkessel effect: Physiological mechanisms and clinical implications in arterial stiffness',
-    authorString: 'Chirinos JA, Segers P, Hughes T, Townsend RR.',
-    journalTitle: 'Journal of the American College of Cardiology',
-    pubYear: '2022',
-    abstractText: 'The ascending aorta acts as an elastic capacitive reservoir (Windkessel effect), storing ~50% of stroke volume during ventricular systole and discharging it continuously into the microcirculation during diastole. Loss of elastin with advancing age or cystic medial necrosis increases pulse wave velocity (PWV), augments central systolic pressure, and increases myocardial oxygen consumption while reducing coronary perfusion pressure.',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC7981240/',
-    sourceBadge: 'PubMed Central',
-  },
-  {
-    id: 'pmid-35284910',
-    pmid: '35284910',
-    doi: '10.1056/NEJMra2208192',
-    title: 'Pulmonary alveolar surface tension and surfactant kinetics: Mechanics of respiratory compliance in ARDS',
-    authorString: 'Guenther A, Ruppert C, Schmidt R, Seeger W.',
-    journalTitle: 'The New England Journal of Medicine',
-    pubYear: '2023',
-    abstractText: 'Dipalmitoylphosphatidylcholine (DPPC) surfactant lowers alveolar surface tension dynamically as alveolar radius decreases, preventing end-expiratory collapse according to the modified Young-Laplace law (P = 2T / r). In acute respiratory distress syndrome (ARDS), alveolar-capillary barrier breakdown and plasma protein leakage inactivate surfactant, resulting in diffuse micro-atelectasis, severe ventilation-perfusion mismatch, and refractory hypoxemia.',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8921102/',
-    sourceBadge: 'NEJM Open',
-  },
-  {
-    id: 'pmid-36109283',
-    pmid: '36109283',
-    doi: '10.1016/j.jbiomech.2023.111820',
-    title: 'Skeletal kinematic chains and mechanical advantage of the human patellofemoral articulation',
-    authorString: 'Shelburne KB, Torry MR, Pandy MG.',
-    journalTitle: 'Journal of Biomechanics',
-    pubYear: '2024',
-    abstractText: 'The patella acts as an anatomical pulley within the extensor mechanism, increasing the moment arm of the quadriceps tendon by up to 30% through the entire range of knee flexion. Patellofemoral joint reaction forces exceed 3 to 7 times body weight during deep squatting and stair descent. Malalignment of the Q-angle predisposes to lateral subluxation, focal chondromalacia, and early osteoarthritis.',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9541230/',
-    sourceBadge: 'Europe PMC',
-  },
-  {
-    id: 'pmid-37194820',
-    pmid: '37194820',
-    doi: '10.1016/S1474-4422(23)00119-0',
-    title: 'Functional neuroanatomy of the corticospinal tract and motor homunculus somatotopy',
-    authorString: 'Lemon RN, Baker SN, Griffiths TD.',
-    journalTitle: 'The Lancet Neurology',
-    pubYear: '2023',
-    abstractText: 'Upper motor neurons originating from layer V Betz cells in the precentral gyrus project through the posterior limb of the internal capsule. Approximately 85-90% decussate at the medullary pyramids, forming the lateral corticospinal tract in the posterolateral funiculus. Selective lacunar infarctions of the internal capsule produce pure motor hemiparesis without cortical deficits (neglect or aphasia), distinguishing subcortical from cortical stroke syndromes.',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9918231/',
-    sourceBadge: 'Lancet Open',
-  },
-  {
-    id: 'pmid-38109211',
-    pmid: '38109211',
-    doi: '10.1152/physrev.00018.2023',
-    title: 'Renal countercurrent multiplication and medullary osmolar gradient maintenance in concentrated urine formation',
-    authorString: 'Dantzler WH, Layton AT, Pannabecker TL.',
-    journalTitle: 'Physiological Reviews',
-    pubYear: '2024',
-    abstractText: 'The hairpin arrangement of Henle loops and vasa recta creates an axial corticomedullary osmolar gradient from 300 mOsm/L at the corticomedullary junction to >1200 mOsm/L in the inner medulla. Active Na-K-2Cl cotransport in the thick ascending limb is impermeable to water, driving interstitial hypertonicity. In the presence of vasopressin (ADH), aquaporin-2 channels insert into the apical membrane of collecting duct principal cells, driving passive water reabsorption into the hypertonic interstitium.',
-    isOpenAccess: true,
-    fullTextUrl: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC10291823/',
-    sourceBadge: 'Physiol Rev',
-  },
-];
-
 export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
   onSendToTutor,
 }) => {
   const [topic, setTopic] = useState<string>('cardiovascular biomechanics');
   const [source, setSource] = useState<'all' | 'pubmed' | 'europepmc' | 'arxiv'>('all');
-  const [papers, setPapers] = useState<PaperItem[]>(FALLBACK_PAPERS);
+  const [papers, setPapers] = useState<PaperItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
 
   // Expanded explanations map: paperId -> explanationString
   const [explanations, setExplanations] = useState<Record<string, string>>({});
@@ -141,6 +61,7 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
     if (!query.trim()) return;
     setLoading(true);
     setError(null);
+    setEmptyMessage(null);
 
     // Track PubMed search in Data Flywheel
     trackUserEvent({
@@ -160,35 +81,34 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
     });
 
     try {
-      let remoteResults: PaperItem[] | null = null;
-      let rateLimitNotice: string | null = null;
-      const res = await safeFetchJson<{ results?: PaperItem[] }>(
+      const res = await safeFetchJson<{
+        results?: PaperItem[];
+        isFallback?: boolean;
+        message?: string;
+      }>(
         `/api/literature/search?q=${encodeURIComponent(query)}&pageSize=8&source=${selectedSource}`,
         { timeoutMs: 12000 }
       );
-      if (res.ok && res.data && Array.isArray(res.data.results) && res.data.results.length > 0) {
-        remoteResults = res.data.results;
-      } else if (res.isRateLimited || res.isServiceUnavailable || res.isTimeout) {
-        rateLimitNotice = `${res.error} Showing verified offline biomedical literature.`;
-      }
-
-      if (remoteResults) {
-        setPapers(remoteResults);
+      if (res.ok && res.data && Array.isArray(res.data.results) && res.data.results.length > 0 && !res.data.isFallback) {
+        setPapers(res.data.results);
         setError(null);
+        setEmptyMessage(null);
+      } else if (res.ok && res.data && Array.isArray(res.data.results)) {
+        setPapers([]);
+        setError(null);
+        setEmptyMessage(
+          res.data.message || 'No matching peer-reviewed papers found for this query.'
+        );
       } else {
-        const lowerQ = query.toLowerCase();
-        const kws = lowerQ.split(/\s+/).filter((w) => w.length > 2);
-        const filtered = FALLBACK_PAPERS.filter((p) => {
-          const text = (p.title + ' ' + p.abstractText).toLowerCase();
-          return kws.some((kw) => text.includes(kw));
-        });
-        setPapers(filtered.length > 0 ? filtered : FALLBACK_PAPERS);
-        setError(rateLimitNotice);
+        setPapers([]);
+        setError(res.error || 'Live literature search unavailable. Please try again later.');
+        setEmptyMessage('No live literature results could be loaded.');
       }
     } catch (err: any) {
       console.error('Literature fetch error:', err);
-      setPapers(FALLBACK_PAPERS);
-      setError(null);
+      setPapers([]);
+      setError('Live literature search unavailable. Please try again later.');
+      setEmptyMessage('No live literature results could be loaded.');
     } finally {
       setLoading(false);
     }
@@ -348,6 +268,17 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
 
       {/* Papers Results */}
       <div className="space-y-4">
+        {!loading && papers.length === 0 && !error && (
+          <div className="p-6 rounded-lg border border-zinc-200 bg-zinc-50 text-center space-y-1">
+            <BookOpen className="w-5 h-5 text-zinc-500 mx-auto" />
+            <p className="text-sm font-semibold text-zinc-800">
+              {emptyMessage || 'No matching peer-reviewed papers found.'}
+            </p>
+            <p className="text-xs text-zinc-500">
+              Try a broader clinical term or retry once the literature service responds.
+            </p>
+          </div>
+        )}
         {papers.map((p) => {
           const isExplaining = explainingId === p.id;
           const explanation = explanations[p.id];

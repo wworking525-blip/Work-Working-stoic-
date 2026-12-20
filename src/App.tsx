@@ -14,11 +14,19 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { safeFetchJson } from './utils/safeFetch';
 import { ANATOMICAL_SYSTEMS, AnatomySystem } from './utils/anatomyData';
 import { UserProfile, loadUserFromStorage, saveUserToStorage } from './utils/userStore';
-import { auth, onAuthStateChanged, testConnection, fetchUserProfileFromFirestore, syncUserProfileToFirestore } from './utils/firebase';
+import { auth, onAuthStateChanged, testConnection, getAuthHeaders, fetchUserProfileFromFirestore, syncUserProfileToFirestore } from './utils/firebase';
 import { ShieldCheck, Sparkles, Database } from 'lucide-react';
 
+const VALID_TABS: readonly ActiveTab[] = ['front', 'anatomy', 'adaptive', 'tutor', 'mcq', 'papers', 'chat'];
+
+function getInitialTabFromUrl(): ActiveTab {
+  if (typeof window === 'undefined') return 'front';
+  const param = new URLSearchParams(window.location.search).get('tab');
+  return param && (VALID_TABS as readonly string[]).includes(param) ? (param as ActiveTab) : 'front';
+}
+
 function AppInner() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('front');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
   const [currentUser, setCurrentUser] = useState<UserProfile>(loadUserFromStorage());
 
   // Modals state
@@ -33,13 +41,15 @@ function AppInner() {
 
     testConnection().catch(console.error);
 
-    // Check server-side subscription registry to auto-restore active license
-    const checkServerSubscription = async (userEmail: string) => {
-      if (!userEmail) return;
-      const res = await safeFetchJson<any>(
-        `/api/subscription/status?email=${encodeURIComponent(userEmail.trim().toLowerCase())}`,
-        { timeoutMs: 8000, signal: subController.signal }
-      );
+    // Check server-side subscription registry to auto-restore active license for signed-in users
+    const checkServerSubscription = async () => {
+      const authHeaders = await getAuthHeaders();
+      if (!authHeaders.Authorization) return;
+      const res = await safeFetchJson<any>('/api/subscription/status', {
+        headers: authHeaders,
+        timeoutMs: 8000,
+        signal: subController.signal,
+      });
       if (!isMounted) return;
       if (res.ok && res.data && res.data.success && res.data.found && res.data.isPro) {
         setCurrentUser((prev) => {
@@ -52,15 +62,14 @@ function AppInner() {
           saveUserToStorage(updated);
           return updated;
         });
-      } else if (!res.ok && res.error && res.status !== 0) {
+      } else if (!res.ok && res.error && res.status !== 0 && res.status !== 401) {
         console.warn('Backend subscription status check fallback:', res.error);
       }
     };
 
-    checkServerSubscription(currentUser.email);
-
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser && isMounted) {
+        checkServerSubscription().catch(() => {});
         try {
           const remoteProfile = await fetchUserProfileFromFirestore();
           if (!isMounted) return;

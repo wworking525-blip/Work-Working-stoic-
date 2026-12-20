@@ -29,10 +29,14 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
-  // Network-first for dynamic API routes
-  if (url.pathname.startsWith('/api/')) {
+  // Skip cross-origin requests and dynamic API routes
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 

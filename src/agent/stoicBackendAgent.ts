@@ -360,11 +360,26 @@ export class StoicBackendAgent {
       applied.push('Memory heap inspected and within optimal bounds (< 250 MB).');
     }
 
-    // 2. Warm the TA2 dictionary into Node buffer cache
+    // 2. Warm/verify the TA2 dictionary cache without re-reading the file on every call
     const ta2Path = path.join(ROOT_DIR, 'public/data/ta2_dictionary.json');
     if (fs.existsSync(ta2Path)) {
-      const data = fs.readFileSync(ta2Path, 'utf8');
-      applied.push(`Pre-warmed TA2 anatomical dictionary in memory (${(data.length / (1024 * 1024)).toFixed(2)} MB).`);
+      const stat = fs.statSync(ta2Path);
+      if (
+        !this.ta2MetaCache ||
+        this.ta2MetaCache.mtimeMs !== stat.mtimeMs ||
+        this.ta2MetaCache.size !== stat.size
+      ) {
+        const raw = await fs.promises.readFile(ta2Path, 'utf8');
+        const data = JSON.parse(raw);
+        this.ta2MetaCache = {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          entryCount: Object.keys(data).length,
+        };
+      }
+      applied.push(
+        `Verified cached TA2 anatomical dictionary (${this.ta2MetaCache.entryCount.toLocaleString()} entries, ${(this.ta2MetaCache.size / (1024 * 1024)).toFixed(2)} MB).`
+      );
     }
 
     // 3. Corroborate local drive master Blender scene

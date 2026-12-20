@@ -118,13 +118,7 @@ const STORAGE_KEYS = {
 
 // Check connectivity & status
 export async function checkSupabaseStatus(): Promise<SupabaseStatus> {
-  const isKeyConfigured = Boolean(
-    SUPABASE_URL &&
-    SUPABASE_ANON_KEY &&
-    !SUPABASE_ANON_KEY.includes('placeholder')
-  );
-
-  if (!isKeyConfigured) {
+  if (!isSupabaseConfigured()) {
     return {
       isConfigured: false,
       connected: false,
@@ -172,14 +166,28 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatus> {
 // STUDY NOTES API (Supabase + Local Cache)
 // ==========================================
 
+async function getBrowserAuthHeaders(): Promise<Record<string, string>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const { getAuthHeaders } = await import('./firebase');
+    return await getAuthHeaders();
+  } catch {
+    return {};
+  }
+}
+
 export async function fetchSupabaseNotes(): Promise<SupabaseStudyNote[]> {
   if (typeof window !== 'undefined') {
-    const res = await safeFetchJson<{ notes?: SupabaseStudyNote[] }>('/api/supabase/notes', {
-      timeoutMs: 8000,
-    });
-    if (res.ok && res.data && Array.isArray(res.data.notes)) {
-      safeSetItem(STORAGE_KEYS.NOTES, JSON.stringify(res.data.notes));
-      return res.data.notes;
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      const res = await safeFetchJson<{ notes?: SupabaseStudyNote[] }>('/api/supabase/notes', {
+        headers: authHeaders,
+        timeoutMs: 8000,
+      });
+      if (res.ok && res.data && Array.isArray(res.data.notes)) {
+        safeSetItem(STORAGE_KEYS.NOTES, JSON.stringify(res.data.notes));
+        return res.data.notes;
+      }
     }
   }
 
@@ -219,9 +227,9 @@ export async function saveSupabaseNote(note: Partial<SupabaseStudyNote>): Promis
     updated_at: new Date().toISOString(),
   };
 
-  // 1. Save to local safe storage immediately
+  // 1. Save to local safe storage immediately without overwriting unsynced local notes
   try {
-    const existing = await fetchSupabaseNotes();
+    const existing = safeParseArray<SupabaseStudyNote>(safeGetItem(STORAGE_KEYS.NOTES));
     const updated = [newNote, ...existing.filter((n) => n.id !== newNote.id)];
     safeSetItem(STORAGE_KEYS.NOTES, JSON.stringify(updated));
   } catch (err) {
@@ -230,12 +238,15 @@ export async function saveSupabaseNote(note: Partial<SupabaseStudyNote>): Promis
 
   // 2. Try saving to backend server proxy
   if (typeof window !== 'undefined') {
-    await safeFetchJson('/api/supabase/notes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newNote),
-      timeoutMs: 8000,
-    });
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      await safeFetchJson('/api/supabase/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(newNote),
+        timeoutMs: 8000,
+      });
+    }
   }
 
   // 3. Try direct Supabase upsert
@@ -261,10 +272,14 @@ export async function deleteSupabaseNote(id: string): Promise<boolean> {
 
   // Proxy call
   if (typeof window !== 'undefined') {
-    await safeFetchJson(`/api/supabase/notes/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      timeoutMs: 8000,
-    });
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      await safeFetchJson(`/api/supabase/notes/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+        timeoutMs: 8000,
+      });
+    }
   }
 
   // Supabase delete
@@ -297,12 +312,15 @@ export async function recordSupabaseQuiz(record: Omit<SupabaseQuizRecord, 'id' |
 
   // Backend proxy
   if (typeof window !== 'undefined') {
-    await safeFetchJson('/api/supabase/quizzes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newRecord),
-      timeoutMs: 8000,
-    });
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      await safeFetchJson('/api/supabase/quizzes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(newRecord),
+        timeoutMs: 8000,
+      });
+    }
   }
 
   // Supabase direct
@@ -320,11 +338,16 @@ export async function recordSupabaseQuiz(record: Omit<SupabaseQuizRecord, 'id' |
 
 export async function fetchSupabaseQuizzes(): Promise<SupabaseQuizRecord[]> {
   if (typeof window !== 'undefined') {
-    const res = await safeFetchJson<{ quizzes?: SupabaseQuizRecord[] }>('/api/supabase/quizzes', {
-      timeoutMs: 8000,
-    });
-    if (res.ok && res.data && Array.isArray(res.data.quizzes)) {
-      return res.data.quizzes;
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      const res = await safeFetchJson<{ quizzes?: SupabaseQuizRecord[] }>('/api/supabase/quizzes', {
+        headers: authHeaders,
+        timeoutMs: 8000,
+      });
+      if (res.ok && res.data && Array.isArray(res.data.quizzes)) {
+        safeSetItem(STORAGE_KEYS.QUIZZES, JSON.stringify(res.data.quizzes.slice(0, 100)));
+        return res.data.quizzes;
+      }
     }
   }
 
@@ -347,17 +370,34 @@ export async function saveSupabaseBookmark(bookmark: Omit<SupabaseBookmark, 'id'
   safeSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify([newBookmark, ...filtered].slice(0, 100)));
 
   if (typeof window !== 'undefined') {
-    await safeFetchJson('/api/supabase/bookmarks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newBookmark),
-      timeoutMs: 8000,
-    });
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      await safeFetchJson('/api/supabase/bookmarks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(newBookmark),
+        timeoutMs: 8000,
+      });
+    }
   }
 
   return newBookmark;
 }
 
 export async function fetchSupabaseBookmarks(): Promise<SupabaseBookmark[]> {
+  if (typeof window !== 'undefined') {
+    const authHeaders = await getBrowserAuthHeaders();
+    if (authHeaders.Authorization) {
+      const res = await safeFetchJson<{ bookmarks?: SupabaseBookmark[] }>('/api/supabase/bookmarks', {
+        headers: authHeaders,
+        timeoutMs: 8000,
+      });
+      if (res.ok && res.data && Array.isArray(res.data.bookmarks)) {
+        safeSetItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify(res.data.bookmarks.slice(0, 100)));
+        return res.data.bookmarks;
+      }
+    }
+  }
+
   return safeParseArray<SupabaseBookmark>(safeGetItem(STORAGE_KEYS.BOOKMARKS));
 }

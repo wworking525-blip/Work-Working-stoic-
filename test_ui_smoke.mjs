@@ -61,10 +61,11 @@ class CDPClient {
   send(method, params = {}) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
+      const timeoutMs = method === 'Runtime.evaluate' ? 35000 : 15000;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP timeout on ${method}`));
-      }, 15000);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (val) => {
           clearTimeout(timer);

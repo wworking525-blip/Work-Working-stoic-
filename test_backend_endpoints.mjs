@@ -28,8 +28,9 @@ async function runTests() {
 
     const json = await res.json();
     assert(json.localDriveConnected === true, 'GET /api/z-anatomy/files localDriveConnected === true', `Got: ${json.localDriveConnected}`);
-    assert(json.localDrivePath === 'E:\\Models-of-human-anatomy-master', 'GET /api/z-anatomy/files localDrivePath matches E:\\Models-of-human-anatomy-master', `Got: ${json.localDrivePath}`);
+    assert(!('localDrivePath' in json) && json.localDrivePath === undefined, 'GET /api/z-anatomy/files does NOT leak localDrivePath', `Got: ${json.localDrivePath}`);
     assert(Array.isArray(json.files) && json.files.length === 8, 'GET /api/z-anatomy/files lists all 8 files', `Got ${json.files?.length} files`);
+    assert(Array.isArray(json.files) && json.files.every(f => !('localPath' in f)), 'GET /api/z-anatomy/files entries do NOT leak localPath', 'Found localPath on one or more file entries');
 
     const expectedFiles = [
       'Startup.blend',
@@ -121,12 +122,10 @@ async function runTests() {
     assert(false, 'GET /api/health fetch', err.message);
   }
 
-  // Test 8: GET /api/supabase/notes
+  // Test 8: GET /api/supabase/notes (unauthenticated -> 401)
   try {
     const res = await fetch(`${BASE_URL}/api/supabase/notes`);
-    assert(res.status === 200, 'GET /api/supabase/notes HTTP 200 OK', `Status: ${res.status}`);
-    const json = await res.json();
-    assert(Array.isArray(json.notes) && json.notes.length >= 2, 'GET /api/supabase/notes returns seeded notes array', `Count: ${json.notes?.length}`);
+    assert(res.status === 401, 'GET /api/supabase/notes without Authorization returns HTTP 401', `Status: ${res.status}`);
   } catch (err) {
     assert(false, 'GET /api/supabase/notes fetch', err.message);
   }
