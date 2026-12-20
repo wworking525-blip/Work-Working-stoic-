@@ -1,0 +1,48 @@
+{
+  "name": "STOIC - 3D Anatomy & Clinical Medical Intelligence",
+  "short_name": "STOIC",
+  "description": "Interactive 3D human anatomy explorer with exploded kinematics, USMLE question simulator, grounded medical AI tutor, and peer-reviewed biomedical literature.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "categories": ["medical", "education", "productivity"],
+  "icons": [
+    {
+      "src": "/images/z_anatomy_splash.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "3D Anatomy Explorer",
+      "short_name": "Anatomy",
+      "description": "Launch 3D biological models with fluoroscopy and exploded views",
+      "url": "/?tab=anatomy",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "USMLE Step 1 QBank",
+      "short_name": "QBank",
+      "description": "Practice USMLE questions with verified source citations",
+      "url": "/?tab=mcq",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "STOIC Video Masterclass",
+      "short_name": "3D Video",
+      "description": "Watch clinical procedural videos with open-source neural voice",
+      "url": "/?tab=tutor",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    }
+  ]
+}
