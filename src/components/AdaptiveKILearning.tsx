@@ -26,6 +26,18 @@ import { ANATOMICAL_SYSTEMS, AnatomySystem } from '../utils/anatomyData';
 import { safeFetchJson } from '../utils/safeFetch';
 import { getAuthHeaders } from '../utils/firebase';
 import { safeGetStorageItem } from '../utils/userStore';
+import { renderSimpleMarkdown } from '../utils/renderMarkdown';
+
+function getSampleNoteForTopic(topic: string): string {
+  const lower = (topic || '').toLowerCase();
+  const matched = ANATOMICAL_SYSTEMS.find(
+    (s) =>
+      s.name.toLowerCase().includes(lower) ||
+      s.id.toLowerCase().includes(lower) ||
+      lower.includes(s.id.toLowerCase())
+  );
+  return matched ? matched.sampleStudyNote : '';
+}
 
 export interface LearningPlan {
   topic: string;
@@ -63,7 +75,7 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
   // Ingestion form state
   const [newTopic, setNewTopic] = useState<string>('Cardiovascular');
   const [newContent, setNewContent] = useState<string>(
-    ANATOMICAL_SYSTEMS[1].sampleStudyNote
+    () => getSampleNoteForTopic('Cardiovascular')
   );
   const [isSubmittingResource, setIsSubmittingResource] = useState(false);
 
@@ -87,6 +99,8 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
 
   // Fetch learning plan and resources when topic changes
   const fetchTopicData = async (topic: string) => {
+    setNewTopic(topic);
+    setNewContent(getSampleNoteForTopic(topic));
     setLoading(true);
     setError(null);
     try {
@@ -287,6 +301,15 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
         }
         setError(null);
       } else {
+        if (res.status === 401) {
+          setGenResult(null);
+          setError(
+            genMode === 'mcq'
+              ? 'Please sign in to generate Adaptive MCQs.'
+              : 'Please sign in to use Adaptive Tutor.'
+          );
+          return;
+        }
         if (res.isRateLimited || res.isServiceUnavailable || res.isTimeout) {
           setStatusMessage(
             `${res.error || 'Adaptive server busy'} Showing local grounded clinical synthesis.`
@@ -733,8 +756,8 @@ export const AdaptiveKILearning: React.FC<AdaptiveKILearningProps> = ({
 
               {/* Tutor Mode Result */}
               {genMode === 'tutor' && genResult.answer && (
-                <div className="text-xs text-zinc-800 leading-relaxed whitespace-pre-wrap font-sans p-3 bg-zinc-50 rounded-lg border border-zinc-200">
-                  {genResult.answer}
+                <div className="p-3 bg-zinc-50 rounded-lg border border-zinc-200">
+                  {renderSimpleMarkdown(genResult.answer)}
                 </div>
               )}
 

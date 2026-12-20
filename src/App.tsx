@@ -231,6 +231,12 @@ function AppInner() {
               onSelectSystemForTutor={handleSelectSystemForTutor}
               onSelectSystemForMCQ={handleSelectSystemForMCQ}
               onAskTutorWithTopic={handleAskTutorWithTopic}
+              onPracticeMCQWithTopic={(topic, mat) => {
+                setStudyMaterial(mat);
+                setSourceName(`Physio Structure: ${topic}`);
+                setActiveTab('mcq');
+              }}
+              syncToCloud={currentUser.isAuthenticated}
             />
           </ErrorBoundary>
         </div>
@@ -298,6 +304,7 @@ function AppInner() {
       <GoogleNotesModal
         isOpen={googleNotesModalOpen}
         onClose={() => setGoogleNotesModalOpen(false)}
+        isAuthenticated={currentUser.isAuthenticated}
         onSendToTutor={handleSendGoogleNoteToTutor}
         onSendToMCQ={handleSendGoogleNoteToMCQ}
       />

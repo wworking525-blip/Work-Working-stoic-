@@ -1,0 +1,831 @@
+[
+  {
+    "id": "supraspinatus",
+    "name": "Supraspinatus",
+    "aliases": ["supraspinatus muscle", "supraspinatus.l", "supraspinatus.r", "rotator cuff"],
+    "system": "muscles",
+    "region": "shoulder",
+    "origin": "Supraspinous fossa of scapula (medial two-thirds)",
+    "insertion": "Superior facet of greater tubercle of humerus (and glenohumeral joint capsule)",
+    "innervation": "Suprascapular nerve (C5–C6)",
+    "bloodSupply": "Suprascapular artery",
+    "actions": {
+      "primary": "Initiates glenohumeral abduction (first 0–15°) and compresses humeral head into glenoid fossa",
+      "secondary": "Assists deltoid throughout abduction; dynamic superior stabilizer of shoulder",
+      "agonists": ["Deltoid (middle fibers)"],
+      "antagonists": ["Latissimus dorsi", "Pectoralis major", "Teres major"]
+    },
+    "romReference": "Shoulder Abduction: 0–180° (scapulohumeral rhythm 2:1); External Rotation: 0–90°",
+    "palpation": "Deep to upper trapezius in the supraspinous fossa just superior to the spine of scapula; tendon palpable anterolaterally below acromion with shoulder in slight extension and internal rotation.",
+    "injuriesAndRedFlags": [
+      "Subacromial impingement syndrome & painful arc (60–120° abduction)",
+      "Rotator cuff tendinopathy or partial/full-thickness tear (most commonly torn cuff muscle)",
+      "Red Flag: Acute traumatic drop-arm inability after fall or age >40 with sudden weakness requires urgent orthopedic imaging"
+    ],
+    "specialTests": [
+      { "name": "Empty Can (Jobe) Test", "purpose": "Assesses supraspinatus tendon integrity/pain in 90° scaption, full IR, downward resistance." },
+      { "name": "Hawkins-Kennedy Test", "purpose": "Detects subacromial impingement via 90° flexion + passive internal rotation." },
+      { "name": "Drop Arm Test", "purpose": "Screens for full-thickness supraspinatus tear (sudden drop from 90° abduction)." }
+    ],
+    "rehabProgression": {
+      "acute": "Load management, pain-free pendulum swings, scapular setting, submaximal pain-free isometrics into abduction/ER.",
+      "mobility": "Posterior capsule sleepers/cross-body stretch, thoracic extension mobilization, assisted wand flexion/scaption.",
+      "strengthening": "Sidelying ER, prone Y/T/W scapular control, progressive banded scaption, eccentric rotator cuff loading."
+    },
+    "linkedRoots": ["C5", "C6"]
+  },
+  {
+    "id": "infraspinatus",
+    "name": "Infraspinatus",
+    "aliases": ["infraspinatus muscle", "infraspinatus.l", "infraspinatus.r"],
+    "system": "muscles",
+    "region": "shoulder",
+    "origin": "Infraspinous fossa of scapula (medial three-quarters)",
+    "insertion": "Middle facet of greater tubercle of humerus",
+    "innervation": "Suprascapular nerve (C5–C6)",
+    "bloodSupply": "Suprascapular and circumflex scapular arteries",
+    "actions": {
+      "primary": "External (lateral) rotation of glenohumeral joint",
+      "secondary": "Posterior dynamic stabilization and humeral head depression",
+      "agonists": ["Teres minor", "Posterior deltoid"],
+      "antagonists": ["Subscapularis", "Pectoralis major", "Latissimus dorsi"]
+    },
+    "romReference": "Shoulder External Rotation: 0–90° (neutral/90° abduction)",
+    "palpation": "Inferior to the spine of the scapula on the posterior scapular body; distinct contraction during resisted ER with elbow tucked at side.",
+    "injuriesAndRedFlags": [
+      "Rotator cuff tendinopathy and overhead-athlete posterior tightness",
+      "Suprascapular nerve entrapment at spinoglenoid notch (isolated infraspinatus atrophy)",
+      "Red Flag: Visible scapular fossa atrophy + painless ER weakness suggests paralabral cyst compressing suprascapular nerve"
+    ],
+    "specialTests": [
+      { "name": "External Rotation Lag Sign", "purpose": "Assesses severe infraspinatus/supraspinatus tear if arm drifts into IR." },
+      { "name": "Hornblower's Sign", "purpose": "Tests teres minor / infraspinatus inability to externally rotate at 90° abduction." }
+    ],
+    "rehabProgression": {
+      "acute": "Isometric ER against doorway/wall in neutral scaption, pain-free scapular retraction.",
+      "mobility": "Posterior shoulder/capsule mobility, gentle assisted ER.",
+      "strengthening": "Sidelying dumbbell ER, 90/90 banded ER, eccentric deceleration drills for overhead athletes."
+    },
+    "linkedRoots": ["C5", "C6"]
+  },
+  {
+    "id": "subscapularis",
+    "name": "Subscapularis",
+    "aliases": ["subscapularis muscle", "subscapularis.l", "subscapularis.r"],
+    "system": "muscles",
+    "region": "shoulder",
+    "origin": "Subscapular fossa (anterior surface of scapula)",
+    "insertion": "Lesser tubercle of humerus",
+    "innervation": "Upper and lower subscapular nerves (C5–C6)",
+    "bloodSupply": "Subscapular and lateral thoracic arteries",
+    "actions": {
+      "primary": "Internal (medial) rotation of glenohumeral joint",
+      "secondary": "Anterior dynamic stabilizer preventing anterior humeral head translation; assists adduction",
+      "agonists": ["Pectoralis major", "Latissimus dorsi", "Teres major"],
+      "antagonists": ["Infraspinatus", "Teres minor"]
+    },
+    "romReference": "Shoulder Internal Rotation: 0–70° to 90°",
+    "palpation": "Deep within anterior axillary wall against anterior scapular surface with patient supine and arm gently abducted; tender trigger points are common.",
+    "injuriesAndRedFlags": [
+      "Subscapularis tear after anterior shoulder dislocation or forced external rotation",
+      "Coracoid impingement syndrome",
+      "Red Flag: Excessive passive ER with sudden IR weakness post-trauma warrants urgent MRI for lesser tubercle avulsion/tear"
+    ],
+    "specialTests": [
+      { "name": "Lift-Off (Gerber) Test", "purpose": "Patient lifts dorsum of hand off lumbar spine; inability suggests tear." },
+      { "name": "Belly Press (Napoleon) Test", "purpose": "Tests subscapularis when IR behind back is restricted; wrist flexion = positive." },
+      { "name": "Bear Hug Test", "purpose": "Resisted hand press onto opposite shoulder (high sensitivity for upper fibers)." }
+    ],
+    "rehabProgression": {
+      "acute": "Avoid end-range passive ER; gentle submaximal IR isometrics in neutral.",
+      "mobility": "Pain-free assisted IR/cross-body glides as tissue heals.",
+      "strengthening": "Banded IR at 0° progressing to 90° scaption, closed-chain scapular stability."
+    },
+    "linkedRoots": ["C5", "C6"]
+  },
+  {
+    "id": "deltoid",
+    "name": "Deltoid",
+    "aliases": ["deltoid muscle", "deltoideus", "deltoid.l", "deltoid.r"],
+    "system": "muscles",
+    "region": "shoulder",
+    "origin": "Lateral third of clavicle (anterior), acromion (middle), spine of scapula (posterior)",
+    "insertion": "Deltoid tuberosity of humerus",
+    "innervation": "Axillary nerve (C5–C6)",
+    "bloodSupply": "Posterior circumflex humeral artery",
+    "actions": {
+      "primary": "Abduction of shoulder from 15–90° (middle fibers)",
+      "secondary": "Anterior: flexion & IR; Posterior: extension & ER",
+      "agonists": ["Supraspinatus", "Pectoralis major (clavicular)"],
+      "antagonists": ["Latissimus dorsi", "Pectoralis major (sternal)"]
+    },
+    "romReference": "Shoulder Flexion: 0–180° | Abduction: 0–180° | Extension: 0–60°",
+    "palpation": "Superficial muscular cap over lateral shoulder; trace fibers inferiorly to deltoid tuberosity midway down lateral humerus.",
+    "injuriesAndRedFlags": [
+      "Axillary nerve injury following surgical neck fracture or inferior shoulder dislocation",
+      "Deltoid contusion / intramuscular injection site irritation",
+      "Red Flag: 'Regimental badge' lateral shoulder numbness + abduction weakness = axillary nerve palsy"
+    ],
+    "specialTests": [
+      { "name": "Resisted Abduction (30° scaption)", "purpose": "Screens C5 myotome and axillary nerve integrity." },
+      { "name": "Neer Impingement Sign", "purpose": "Passive full flexion with scapula stabilized to provoke subacromial pain." }
+    ],
+    "rehabProgression": {
+      "acute": "Protect rotator cuff mechanics; gentle pendulums and isometric flexion/abduction/extension.",
+      "mobility": "Table slides, supine AAROM flexion, capsular balance work.",
+      "strengthening": "Scaption raises below 90° → overhead dumbbell press, posterior delt rows."
+    },
+    "linkedRoots": ["C5", "C6"]
+  },
+  {
+    "id": "biceps_brachii",
+    "name": "Biceps Brachii",
+    "aliases": ["biceps", "biceps brachii", "biceps brachii.l", "biceps brachii.r", "long head of biceps"],
+    "system": "muscles",
+    "region": "elbow_wrist",
+    "origin": "Short head: coracoid process; Long head: supraglenoid tubercle of scapula",
+    "insertion": "Radial tuberosity and bicipital aponeurosis into deep forearm fascia",
+    "innervation": "Musculocutaneous nerve (C5–C6)",
+    "bloodSupply": "Brachial artery",
+    "actions": {
+      "primary": "Powerful forearm supination (when elbow flexed) and elbow flexion",
+      "secondary": "Weak shoulder flexion; long head stabilizes humeral head anteriorly",
+      "agonists": ["Brachialis", "Brachioradialis", "Supinator"],
+      "antagonists": ["Triceps brachii", "Pronator teres"]
+    },
+    "romReference": "Elbow Flexion: 0–145° | Forearm Supination: 0–85°",
+    "palpation": "Anterior arm belly and prominent distal tendon in cubital fossa medial to brachioradialis; LHBT palpable in bicipital groove between greater and lesser tubercles.",
+    "injuriesAndRedFlags": [
+      "Long head biceps tendinopathy or SLAP labral lesion",
+      "Distal biceps tendon rupture (eccentric overload with audible pop)",
+      "Red Flag: 'Popeye' deformity + ecchymosis + loss of supination strength = distal rupture needing urgent surgical consult (<2 weeks)"
+    ],
+    "specialTests": [
+      { "name": "Speed's Test", "purpose": "Resisted shoulder flexion with elbow extended & supinated to provoke bicipital groove pain." },
+      { "name": "Yergason's Test", "purpose": "Resisted supination/ER at 90° elbow flexion to test LHBT & transverse humeral ligament." },
+      { "name": "Hook Test", "purpose": "Assesses distal biceps tendon avulsion in cubital fossa." }
+    ],
+    "rehabProgression": {
+      "acute": "Isometric elbow flexion/supination at 90°, avoid heavy overhead/eccentric pulling.",
+      "mobility": "Pain-free elbow extension, gentle thoracic/shoulder anterior chain lengthening.",
+      "strengthening": "Progressive eccentric biceps curls, supination torque drills, kinetic chain scapular integration."
+    },
+    "linkedRoots": ["C5", "C6"]
+  },
+  {
+    "id": "triceps_brachii",
+    "name": "Triceps Brachii",
+    "aliases": ["triceps", "triceps brachii", "triceps brachii.l", "triceps brachii.r"],
+    "system": "muscles",
+    "region": "elbow_wrist",
+    "origin": "Long head: infraglenoid tubercle; Lateral head: posterior humerus above radial groove; Medial head: below radial groove",
+    "insertion": "Olecranon process of ulna",
+    "innervation": "Radial nerve (C6–C8, predominantly C7)",
+    "bloodSupply": "Deep brachial (profunda brachii) artery",
+    "actions": {
+      "primary": "Elbow extension",
+      "secondary": "Long head assists shoulder extension and adduction",
+      "agonists": ["Anconeus"],
+      "antagonists": ["Biceps brachii", "Brachialis"]
+    },
+    "romReference": "Elbow Extension: 0° (to 5–10° hyperextension normal in some)",
+    "palpation": "Posterior upper arm; distal tendon inserts cleanly onto olecranon process; prominent with resisted elbow extension.",
+    "injuriesAndRedFlags": [
+      "Distal triceps tendinopathy (push-up/pressing athletes)",
+      "Radial nerve compression in spiral groove (midshaft humeral fracture — 'Saturday night palsy')",
+      "Red Flag: Palpable gap proximal to olecranon with inability to extend against gravity = complete triceps rupture"
+    ],
+    "specialTests": [
+      { "name": "Triceps Reflex (C7 DTR)", "purpose": "Assesses C7 nerve root & radial nerve conduction." },
+      { "name": "Modified Thompson / Squeeze Test", "purpose": "Squeezing triceps belly fails to extend elbow in complete rupture." }
+    ],
+    "rehabProgression": {
+      "acute": "Isometric elbow extension, relative rest from deep elbow flexion under load.",
+      "mobility": "Pain-free elbow flexion/extension AAROM and overhead long-head stretch.",
+      "strengthening": "Cable rope pushdowns, slow eccentric skull-crushers, closed-chain push-up progressions."
+    },
+    "linkedRoots": ["C7", "C8"]
+  },
+  {
+    "id": "brachial_plexus",
+    "name": "Brachial Plexus",
+    "aliases": ["brachial plexus", "c5", "c6", "c7", "c8", "t1", "supraclavicular"],
+    "system": "nerves",
+    "region": "cervical_spine",
+    "origin": "Ventral rami of spinal nerves C5–T1 (Roots → Trunks → Divisions → Cords → Branches)",
+    "insertion": "Terminal nerves: Musculocutaneous, Axillary, Radial, Median, Ulnar",
+    "innervation": "Motor & sensory supply to entire upper extremity",
+    "bloodSupply": "Subclavian and axillary artery branches",
+    "actions": {
+      "primary": "Transmits motor commands and sensory feedback for cervical-to-hand neuromotor control",
+      "secondary": "Integrates shoulder girdle and scapulothoracic proprioception",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Cervical Flexion 0–50° | Extension 0–60° | Rotation 0–80° | Sidebend 0–45°",
+    "palpation": "Supraclavicular fossa between anterior and middle scalene muscles (interscalene triangle) and inferior to clavicle/coracoid.",
+    "injuriesAndRedFlags": [
+      "Thoracic outlet syndrome (TOS) — neurogenic compression at scalenes/pectoralis minor",
+      "Upper trunk lesion (Erb-Duchenne palsy, C5–C6: 'waiter's tip') or Lower trunk (Klumpke, C8–T1: claw hand)",
+      "Red Flag: Progressive upper-limb wasting, Horner syndrome (ptosis/miosis/anhidrosis), or bilateral myelopathic signs require urgent specialist referral"
+    ],
+    "specialTests": [
+      { "name": "ULNT1 (Median Nerve Bias)", "purpose": "Neurodynamic tension test reproducing radicular/plexus symptoms." },
+      { "name": "Roos (EAST) Test", "purpose": "3-minute overhead clenching test for thoracic outlet syndrome." },
+      { "name": "Spurling's Test", "purpose": "Cervical compression in ipsilateral sidebend/extension for foraminal radiculopathy." }
+    ],
+    "rehabProgression": {
+      "acute": "Postural offloading, diaphragmatic breathing (reduce scalene tone), gentle symptom-free nerve sliders.",
+      "mobility": "First-rib mobilization, pectoralis minor lengthening, thoracic extension.",
+      "strengthening": "Deep neck flexor endurance, lower trap/serratus anterior scapular elevation control."
+    },
+    "linkedRoots": ["C5", "C6", "C7", "C8", "T1"]
+  },
+  {
+    "id": "median_nerve",
+    "name": "Median Nerve",
+    "aliases": ["median nerve", "median nerve.l", "median nerve.r", "carpal tunnel"],
+    "system": "nerves",
+    "region": "elbow_wrist",
+    "origin": "Lateral (C5–C7) and medial (C8–T1) cords of brachial plexus",
+    "insertion": "LOAF hand muscles (Lumbricals 1–2, Opponens, Abductor, Flexor pollicis brevis) & palmar lateral 3.5 digits",
+    "innervation": "C5–T1 spinal roots (anterior forearm flexors except FCU & medial FDP)",
+    "bloodSupply": "Brachial, anterior interosseous, and median arteries",
+    "actions": {
+      "primary": "Forearm pronation, wrist flexion, thumb opposition, palmar precision pinch",
+      "secondary": "Sensory innervation to palmar thumb, index, middle, and radial half of ring finger",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Wrist Flexion 0–80° | Wrist Extension 0–70° | Radial Deviation 0–20°",
+    "palpation": "Medial to biceps tendon in cubital fossa; enters carpal tunnel between flexor carpi radialis and palmaris longus tendons.",
+    "injuriesAndRedFlags": [
+      "Carpal tunnel syndrome (CTS) — nocturnal paresthesia in lateral 3.5 digits",
+      "Pronator teres syndrome or Anterior Interosseous Nerve (AIN) palsy ('OK sign' weakness)",
+      "Red Flag: Thenar eminence atrophy or constant anesthesia requires surgical decompression evaluation"
+    ],
+    "specialTests": [
+      { "name": "Phalen's Test", "purpose": "Sustained 60s full wrist flexion reproducing tingling in median distribution." },
+      { "name": "Tinel's Sign at Wrist", "purpose": "Tapping over carpal tunnel elicits distal electric paresthesia." },
+      { "name": "Durkan's Carpal Compression", "purpose": "30s direct pressure over transverse carpal ligament (high sensitivity)." }
+    ],
+    "rehabProgression": {
+      "acute": "Neutral nocturnal wrist splint, ergonomic keyboard/grip modifications, avoid sustained wrist flexion.",
+      "mobility": "Median nerve gliding/sliders and tendon-gliding exercises in pain-free range.",
+      "strengthening": "Gradual grip endurance, thumb opposition coordination, proximal cervical/shoulder posture."
+    },
+    "linkedRoots": ["C6", "C7", "C8", "T1"]
+  },
+  {
+    "id": "ulnar_nerve",
+    "name": "Ulnar Nerve",
+    "aliases": ["ulnar nerve", "ulnar nerve.l", "ulnar nerve.r", "cubital tunnel"],
+    "system": "nerves",
+    "region": "elbow_wrist",
+    "origin": "Medial cord of brachial plexus (C8–T1)",
+    "insertion": "Intrinsic hand muscles (interossei, lumbricals 3–4, adductor pollicis, hypothenar) & medial 1.5 digits",
+    "innervation": "C8–T1 (also innervates FCU & ulnar half of FDP)",
+    "bloodSupply": "Superior/inferior ulnar collateral & ulnar arteries",
+    "actions": {
+      "primary": "Fine finger abduction/adduction, thumb adduction (key pinch), ulnar wrist flexion",
+      "secondary": "Sensory innervation to little finger and ulnar half of ring finger",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Elbow Flexion 0–145° | Ulnar Deviation 0–30°",
+    "palpation": "Posterior to medial epicondyle of humerus in cubital tunnel; travels medially at wrist through Guyon's canal lateral to pisiform.",
+    "injuriesAndRedFlags": [
+      "Cubital tunnel syndrome (compression from prolonged elbow flexion/leaning)",
+      "Guyon's canal entrapment ('handlebar palsy' in cyclists)",
+      "Red Flag: First dorsal interosseous wasting or clawing / positive Froment's sign warrants prompt nerve conduction study"
+    ],
+    "specialTests": [
+      { "name": "Froment's Sign", "purpose": "Flexing thumb IP (FPL compensation) when pinching paper indicates adductor pollicis weakness." },
+      { "name": "Elbow Flexion Test", "purpose": "Sustained elbow flexion + wrist extension reproduces ulnar paresthesia." },
+      { "name": "Tinel's Sign at Cubital Tunnel", "purpose": "Tapping behind medial epicondyle elicits ring/little finger symptoms." }
+    ],
+    "rehabProgression": {
+      "acute": "Avoid resting elbow on hard surfaces, night towel wrap/extension splint limiting elbow flexion <45°.",
+      "mobility": "Gentle pain-free ulnar nerve sliders (avoid aggressive tensioners early).",
+      "strengthening": "Intrinsic hand putty drills, wrist extensor/flexor balance, shoulder scapular control."
+    },
+    "linkedRoots": ["C8", "T1"]
+  },
+  {
+    "id": "radial_nerve",
+    "name": "Radial Nerve",
+    "aliases": ["radial nerve", "radial nerve.l", "radial nerve.r"],
+    "system": "nerves",
+    "region": "elbow_wrist",
+    "origin": "Posterior cord of brachial plexus (C5–T1)",
+    "insertion": "Posterior arm & forearm extensor compartment; dorsal lateral hand skin",
+    "innervation": "C5–T1 (triceps, brachioradialis, wrist/finger extensors via PIN)",
+    "bloodSupply": "Deep brachial & radial recurrent arteries",
+    "actions": {
+      "primary": "Elbow extension, wrist extension, MCP finger extension, forearm supination",
+      "secondary": "Sensory supply to dorsal first web space (superficial radial branch)",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Wrist Extension: 0–70° | Forearm Supination: 0–85°",
+    "palpation": "Wraps around posterior humeral spiral groove, crosses anterior to lateral epicondyle between brachialis and brachioradialis.",
+    "injuriesAndRedFlags": [
+      "Midshaft humeral fracture causing wrist drop ('Saturday night palsy')",
+      "Radial tunnel syndrome / Posterior Interosseous Nerve (PIN) entrapment",
+      "Red Flag: Acute complete wrist drop after trauma requires urgent orthopedic/vascular evaluation"
+    ],
+    "specialTests": [
+      { "name": "ULNT3 (Radial Nerve Bias)", "purpose": "Shoulder depression, elbow extension, IR, wrist/finger flexion neurodynamic test." },
+      { "name": "Resisted Middle Finger Extension", "purpose": "Provokes lateral forearm pain in radial tunnel syndrome." }
+    ],
+    "rehabProgression": {
+      "acute": "Cock-up wrist splint to prevent flexor contracture during nerve recovery; passive ROM.",
+      "mobility": "Gentle radial nerve sliders, supinator soft tissue mobility.",
+      "strengthening": "Progressive wrist extension/supination isometric → eccentric → functional grip integration."
+    },
+    "linkedRoots": ["C5", "C6", "C7", "C8"]
+  },
+  {
+    "id": "erector_spinae",
+    "name": "Erector Spinae",
+    "aliases": ["erector spinae", "iliocostalis", "longissimus", "spinalis", "lumbar spine", "multifidus"],
+    "system": "muscles",
+    "region": "cervical_spine",
+    "origin": "Sacrum, iliac crest, lumbar/thoracic spinous processes, thoracolumbar fascia",
+    "insertion": "Angles of ribs, transverse & spinous processes of thoracic/cervical vertebrae, mastoid process",
+    "innervation": "Dorsal rami of spinal nerves (C1–S1)",
+    "bloodSupply": "Posterior intercostal, lumbar, and lateral sacral arteries",
+    "actions": {
+      "primary": "Bilateral spinal extension & eccentric control of forward flexion",
+      "secondary": "Unilateral ipsilateral lateral flexion and subtle rotation; postural anti-gravity support",
+      "agonists": ["Multifidus", "Quadratus lumborum"],
+      "antagonists": ["Rectus abdominis", "External/Internal obliques", "Psoas major"]
+    },
+    "romReference": "Lumbar Flexion: 0–60° | Extension: 0–25° | Lateral Flexion: 0–25°",
+    "palpation": "Thick bilateral muscular columns immediately lateral to the spinous processes throughout lumbar and thoracic regions.",
+    "injuriesAndRedFlags": [
+      "Mechanical low back pain / lumbar extensor strain",
+      "Lumbar disc herniation with protective paraspinal spasm",
+      "Red Flag: Cauda equina syndrome — saddle anesthesia, bowel/bladder retention/incontinence, progressive bilateral leg weakness = EMERGENCY"
+    ],
+    "specialTests": [
+      { "name": "Straight Leg Raise (SLR / Lasègue)", "purpose": "Assesses L4–S2 sciatic nerve root irritation (positive 30–70° reproducing leg pain)." },
+      { "name": "Slump Test", "purpose": "Seated neural tension test combining spinal flexion, SLR, and ankle dorsiflexion." },
+      { "name": "Biering-Sorensen Endurance Test", "purpose": "Quantifies lumbar extensor isometric endurance." }
+    ],
+    "rehabProgression": {
+      "acute": "Directional preference positioning (McKenzie extensions if centralizing), gentle walking, heat/pain modulation.",
+      "mobility": "Cat-camel segmental flexion/extension, open-book thoracic rotation, hip flexor mobility.",
+      "strengthening": "McGill Big 3 (bird-dog, curl-up, side plank) → hip hinge & Romanian deadlift loading."
+    },
+    "linkedRoots": ["L2", "L3", "L4", "L5", "S1"]
+  },
+  {
+    "id": "gluteus_medius",
+    "name": "Gluteus Medius",
+    "aliases": ["gluteus medius", "gluteus medius.l", "gluteus medius.r", "glute med"],
+    "system": "muscles",
+    "region": "hip_pelvis",
+    "origin": "External surface of ilium between anterior and posterior gluteal lines",
+    "insertion": "Lateral surface of greater trochanter of femur",
+    "innervation": "Superior gluteal nerve (L4–S1)",
+    "bloodSupply": "Superior gluteal artery",
+    "actions": {
+      "primary": "Hip abduction and frontal-plane pelvic stabilization during single-leg stance",
+      "secondary": "Anterior fibers: internal rotation & flexion; Posterior fibers: external rotation & extension",
+      "agonists": ["Gluteus minimus", "Tensor fasciae latae (TFL)"],
+      "antagonists": ["Adductor magnus/longus/brevis", "Gracilis"]
+    },
+    "romReference": "Hip Abduction: 0–45° | Internal Rotation: 0–45° | External Rotation: 0–45°",
+    "palpation": "On lateral ilium superior to greater trochanter and posterior to TFL; distinct bulge during single-leg stance or resisted abduction.",
+    "injuriesAndRedFlags": [
+      "Greater trochanteric pain syndrome (GTPS) / gluteal tendinopathy",
+      "Trendelenburg gait pattern from superior gluteal nerve weakness",
+      "Red Flag: Fever, severe unremitting rest/night hip pain, or inability to bear weight post-fall (rule out femoral neck fracture/infection)"
+    ],
+    "specialTests": [
+      { "name": "Trendelenburg Sign", "purpose": "Contralateral pelvic drop during single-leg stance indicates stance-leg gluteus medius weakness." },
+      { "name": "FABER (Patrick's) Test", "purpose": "Screens hip joint intra-articular vs SIJ/gluteal pain." },
+      { "name": "Single-Leg Squat Test", "purpose": "Assesses dynamic knee valgus/pelvic drop from poor posterolateral hip control." }
+    ],
+    "rehabProgression": {
+      "acute": "Avoid crossing legs/sleeping directly on affected hip; isometric hip abduction in slight abduction (pillow between knees).",
+      "mobility": "Gentle adductor & TFL release without compressing greater trochanteric bursa.",
+      "strengthening": "Sidelying hip abduction, banded lateral walks, single-leg RDL & step-downs with level pelvis."
+    },
+    "linkedRoots": ["L4", "L5", "S1"]
+  },
+  {
+    "id": "gluteus_maximus",
+    "name": "Gluteus Maximus",
+    "aliases": ["gluteus maximus", "gluteus maximus.l", "gluteus maximus.r"],
+    "system": "muscles",
+    "region": "hip_pelvis",
+    "origin": "Posterior gluteal line of ilium, posterior sacrum/coccyx, sacrotuberous ligament",
+    "insertion": "Iliotibial tract (75%) and gluteal tuberosity of femur (25%)",
+    "innervation": "Inferior gluteal nerve (L5–S2)",
+    "bloodSupply": "Inferior and superior gluteal arteries",
+    "actions": {
+      "primary": "Powerful hip extension (stair climbing, running, rising from chair)",
+      "secondary": "External rotation of hip and tensioning of IT band for lateral knee stability",
+      "agonists": ["Hamstrings (biceps femoris, semitendinosus, semimembranosus)", "Adductor magnus (extensor head)"],
+      "antagonists": ["Iliopsoas", "Rectus femoris"]
+    },
+    "romReference": "Hip Extension: 0–20° to 30° | Hip Flexion: 0–120°",
+    "palpation": "Large superficial posterior hip muscle mass extending inferolaterally from sacrum toward greater trochanter/IT band.",
+    "injuriesAndRedFlags": [
+      "Gluteal strain/contusion or myofascial pain mimicking sciatica",
+      "Inferior gluteal nerve palsy (difficulty climbing stairs/rising from seated)",
+      "Red Flag: Bilateral buttock numbness/sphincter changes indicate cauda equina rather than muscular pain"
+    ],
+    "specialTests": [
+      { "name": "Prone Hip Extension Timing Test", "purpose": "Evaluates gluteal vs hamstring/lumbar firing sequence." },
+      { "name": "Thomas Test", "purpose": "Identifies tight hip flexors causing reciprocal inhibition of gluteus maximus." }
+    ],
+    "rehabProgression": {
+      "acute": "Glute squeezes in supine/prone, pain-free bridge holds.",
+      "mobility": "Hip flexor lengthening (half-kneeling lunge stretch) to restore extension range.",
+      "strengthening": "Bilateral glute bridge → hip thrust → Bulgarian split squat & deadlift patterns."
+    },
+    "linkedRoots": ["L5", "S1", "S2"]
+  },
+  {
+    "id": "piriformis",
+    "name": "Piriformis",
+    "aliases": ["piriformis", "piriformis.l", "piriformis.r"],
+    "system": "muscles",
+    "region": "hip_pelvis",
+    "origin": "Anterior surface of sacrum (S2–S4) and sacrotuberous ligament",
+    "insertion": "Superior border of greater trochanter of femur",
+    "innervation": "Nerve to piriformis (S1–S2)",
+    "bloodSupply": "Superior and inferior gluteal arteries",
+    "actions": {
+      "primary": "Hip external rotation (when hip extended) and hip abduction (when hip flexed)",
+      "secondary": "Deep posterior hip joint stabilizer; pulls femoral head posteriorly",
+      "agonists": ["Gemelli", "Obturator internus/externus", "Quadratus femoris"],
+      "antagonists": ["Gluteus medius (anterior)", "TFL", "Gluteus minimus"]
+    },
+    "romReference": "Hip External Rotation: 0–45° | Internal Rotation: 0–45°",
+    "palpation": "Midpoint of line connecting S2/posterior inferior iliac spine (PSIS) to superior border of greater trochanter (deep to gluteus maximus).",
+    "injuriesAndRedFlags": [
+      "Deep gluteal syndrome / piriformis syndrome (non-discogenic sciatic irritation)",
+      "Overuse tightness in runners and prolonged sitters",
+      "Red Flag: True dermatomal sensory loss, absent ankle reflex, or progressive foot drop points to L5/S1 radiculopathy rather than isolated piriformis"
+    ],
+    "specialTests": [
+      { "name": "FAIR Test", "purpose": "Flexion, Adduction, Internal Rotation stretches piriformis over sciatic nerve." },
+      { "name": "Pace Sign", "purpose": "Resisted hip abduction & ER in sitting reproduces buttock pain." }
+    ],
+    "rehabProgression": {
+      "acute": "Offload deep hip sitting/wallet pressure, gentle figure-4 positioning without neural flare-up.",
+      "mobility": "Pain-free hip IR/ER control, sciatic nerve sliders, gentle gluteal mobility.",
+      "strengthening": "Clamshells with neutral spine, isometric hip ER, single-leg balance & posterior chain endurance."
+    },
+    "linkedRoots": ["S1", "S2"]
+  },
+  {
+    "id": "sciatic_nerve",
+    "name": "Sciatic Nerve",
+    "aliases": ["sciatic nerve", "sciatic", "sciatic nerve.l", "sciatic nerve.r", "nervus ischiadicus"],
+    "system": "nerves",
+    "region": "hip_pelvis",
+    "origin": "Sacral plexus (L4–S3)",
+    "insertion": "Divides near popliteal fossa into Tibial Nerve (L4–S3) & Common Fibular/Peroneal Nerve (L4–S2)",
+    "innervation": "Posterior thigh (hamstrings), all muscles below knee, lateral/posterior leg & foot sensation",
+    "bloodSupply": "Inferior gluteal artery (accompanying artery of sciatic nerve)",
+    "actions": {
+      "primary": "Primary motor and sensory conduit for posterior thigh and entire lower leg/foot",
+      "secondary": "Modulates ankle strategy balance and gait propulsion reflexes",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Straight Leg Raise (normal): 70–90° hip flexion without radiating leg pain",
+    "palpation": "Course runs midway between ischial tuberosity and greater trochanter deep to gluteus maximus, descending midline down posterior thigh.",
+    "injuriesAndRedFlags": [
+      "Lumbar radiculopathy (L5/S1 disc herniation) radiating below knee",
+      "Deep gluteal entrapment (piriformis/hamstring origin) or posterior hip dislocation injury",
+      "Red Flag: Sudden foot drop, saddle numbness, or bowel/bladder dysfunction = IMMEDIATE emergency surgical triage"
+    ],
+    "specialTests": [
+      { "name": "Straight Leg Raise (SLR)", "purpose": "Gold-standard screen for L4–S1 sciatic root irritation (positive 30–70°)." },
+      { "name": "Crossed SLR (Well-Leg Raise)", "purpose": "High specificity (~90%) for lumbar disc herniation compressing root." },
+      { "name": "Bragard's Sign", "purpose": "Ankle dorsiflexion at end-range SLR intensifies neural symptoms." }
+    ],
+    "rehabProgression": {
+      "acute": "Centralization exercises, sleep positioning with knee pillow, avoid slump sitting and aggressive hamstring stretching.",
+      "mobility": "Pain-free sciatic nerve sliders (knee ext + plantarflexion / knee flex + dorsiflexion).",
+      "strengthening": "Lumbopelvic stabilization, graded walking, progressive posterior chain resilience once distal symptoms clear."
+    },
+    "linkedRoots": ["L4", "L5", "S1", "S2"]
+  },
+  {
+    "id": "quadriceps_femoris",
+    "name": "Quadriceps Femoris (Rectus Femoris / Vastus)",
+    "aliases": ["quadriceps", "rectus femoris", "vastus lateralis", "vastus medialis", "vastus intermedius", "vmo"],
+    "system": "muscles",
+    "region": "knee",
+    "origin": "Rectus femoris: AIIS; Vasti: anterior/lateral/medial femoral shafts & linea aspera",
+    "insertion": "Tibial tuberosity via quadriceps tendon → patella → patellar ligament",
+    "innervation": "Femoral nerve (L2–L4)",
+    "bloodSupply": "Femoral and lateral circumflex femoral arteries",
+    "actions": {
+      "primary": "Knee extension (eccentric shock absorption during gait/landing)",
+      "secondary": "Rectus femoris also flexes the hip",
+      "agonists": ["Tensor fasciae latae (terminal stabilization)"],
+      "antagonists": ["Hamstrings", "Gastrocnemius"]
+    },
+    "romReference": "Knee Flexion: 0–135° | Knee Extension: 0°",
+    "palpation": "Anterior thigh four-part complex; VMO teardrop prominent medially just above patella during terminal knee extension.",
+    "injuriesAndRedFlags": [
+      "Patellofemoral pain syndrome (PFPS) & patellar tendinopathy ('jumper's knee')",
+      "Rectus femoris strain (sprinting/kicking) & post-ACL arthrogenic muscle inhibition",
+      "Red Flag: Inability to perform straight leg raise after knee trauma = rule out quadriceps or patellar tendon rupture"
+    ],
+    "specialTests": [
+      { "name": "Clarke's Sign / Patellar Grind", "purpose": "Assesses patellofemoral compression sensitivity." },
+      { "name": "Ely's Test", "purpose": "Prone knee flexion causes hip to lift if rectus femoris is tight." },
+      { "name": "Patellar Apprehension Test", "purpose": "Lateral patellar glide reproducing subluxation fear." }
+    ],
+    "rehabProgression": {
+      "acute": "Quad sets, NMES if arthrogenic inhibition present, pain-free straight-leg raises, isometric Spanish squat for tendon analgesia.",
+      "mobility": "Patellar mobilizations, knee flexion heel slides, hip flexor stretching.",
+      "strengthening": "Slow heavy resistance leg extension/split squat → eccentric decline squat → plyometric landing control."
+    },
+    "linkedRoots": ["L2", "L3", "L4"]
+  },
+  {
+    "id": "anterior_cruciate_ligament",
+    "name": "Anterior Cruciate Ligament (ACL)",
+    "aliases": ["acl", "anterior cruciate", "cruciate ligament", "knee joint", "ligament"],
+    "system": "joints",
+    "region": "knee",
+    "origin": "Posteromedial surface of lateral femoral condyle",
+    "insertion": "Anterior intercondylar area of tibia",
+    "innervation": "Posterior articular branch of tibial nerve (rich mechanoreceptors for proprioception)",
+    "bloodSupply": "Middle genicular artery",
+    "actions": {
+      "primary": "Prevents anterior translation of tibia relative to femur (~85% restraint)",
+      "secondary": "Limits internal tibial rotation and varus/valgus stress near full extension",
+      "agonists": ["Hamstrings (dynamic posterior tibial pull)"],
+      "antagonists": ["Quadriceps (anterior shear near full extension)"]
+    },
+    "romReference": "Knee Extension: 0° (critical early goal) | Knee Flexion: 0–135°",
+    "palpation": "Intra-articular and intracapsular (extrasynovial) — not directly palpable externally; joint line and swelling checked via sweep test.",
+    "injuriesAndRedFlags": [
+      "Non-contact pivot/valgus rupture (often with audible 'pop' and rapid hemarthrosis <2 hours)",
+      "Concomitant 'unhappy triad': ACL + MCL + medial meniscus",
+      "Red Flag: Locked knee (cannot fully extend), gross instability/giving way, or rapid large effusion requires urgent orthopedic assessment"
+    ],
+    "specialTests": [
+      { "name": "Lachman Test", "purpose": "Most sensitive test for acute/chronic ACL rupture (anterior tibial glide at 20–30° flexion)." },
+      { "name": "Anterior Drawer Test", "purpose": "Anterior translation at 90° knee flexion." },
+      { "name": "Pivot Shift Test", "purpose": "Highest specificity for functional anterolateral rotatory instability." }
+    ],
+    "rehabProgression": {
+      "acute": "Control effusion (cryotherapy/compression), restore FULL 0° knee extension immediately, activate quad sets.",
+      "mobility": "Patellar glides, progressive flexion, normalize non-antalgic gait.",
+      "strengthening": "Closed-chain squats/step-ups → heavy isolated quad/hamstring symmetry (>90% LSI) → cutting/return-to-sport hops."
+    },
+    "linkedRoots": ["L4", "L5", "S1"]
+  },
+  {
+    "id": "meniscus",
+    "name": "Medial & Lateral Menisci",
+    "aliases": ["meniscus", "medial meniscus", "lateral meniscus", "knee cartilage", "articular disc"],
+    "system": "joints",
+    "region": "knee",
+    "origin": "Fibrocartilaginous C-shaped (medial) and O-shaped (lateral) discs anchored via tibial intercondylar horns",
+    "insertion": "Medial meniscus firmly attached to deep MCL and joint capsule; lateral is more mobile",
+    "innervation": "Peripheral outer third ('red-red' zone) innervated by genicular branches",
+    "bloodSupply": "Genicular arterial plexus (outer 10–30% vascularized; inner avascular)",
+    "actions": {
+      "primary": "Shock absorption, load distribution (50–70% of compressive knee force), increases congruency",
+      "secondary": "Lubrication, nutrition distribution, and secondary anterior stability",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Knee Flexion: 0–135° | Extension: 0°",
+    "palpation": "Palpate medial and lateral tibiofemoral joint lines at 90° flexion immediately distal to femoral condyles.",
+    "injuriesAndRedFlags": [
+      "Traumatic bucket-handle tear (young pivoting athletes) or degenerative tear (>40 years)",
+      "Joint-line tenderness, delayed swelling (24–48 hrs), catching or clicking",
+      "Red Flag: True mechanical locking (fixed flexion block) suggests displaced bucket-handle tear requiring urgent orthopedic consult"
+    ],
+    "specialTests": [
+      { "name": "McMurray's Test", "purpose": "Flexion-to-extension with tibial rotation/varus-valgus assesses click/pain." },
+      { "name": "Thessaly Test (20°)", "purpose": "Weight-bearing dynamic rotation reproducing joint-line catch." },
+      { "name": "Apley's Compression Test", "purpose": "Prone axial load + rotation differentiates meniscus from ligament distraction." }
+    ],
+    "rehabProgression": {
+      "acute": "Avoid deep loaded squats/twisting; manage swelling and maintain pain-free ROM.",
+      "mobility": "Pain-free extension and progressive flexion (follow surgical weight/ROM limits post-repair).",
+      "strengthening": "Quad/hamstring/glute strengthening in tolerated arcs, neuromuscular proprioception."
+    },
+    "linkedRoots": ["L3", "L4", "L5"]
+  },
+  {
+    "id": "hamstrings",
+    "name": "Hamstrings (Biceps Femoris, Semitendinosus, Semimembranosus)",
+    "aliases": ["hamstring", "biceps femoris", "semitendinosus", "semimembranosus", "biceps femoris.l", "biceps femoris.r"],
+    "system": "muscles",
+    "region": "knee",
+    "origin": "Ischial tuberosity (short head biceps femoris: lateral lip of linea aspera)",
+    "insertion": "Lateral: head of fibula; Medial: pes anserinus & posterior medial tibial condyle",
+    "innervation": "Tibial division of sciatic nerve (L5–S2); short head biceps femoris by common fibular nerve",
+    "bloodSupply": "Perforating branches of profunda femoris artery",
+    "actions": {
+      "primary": "Knee flexion and hip extension",
+      "secondary": "Medial hamstrings internally rotate flexed knee; lateral externally rotates flexed knee",
+      "agonists": ["Gluteus maximus", "Gastrocnemius (knee flexion)"],
+      "antagonists": ["Quadriceps femoris", "Iliopsoas"]
+    },
+    "romReference": "Active Knee Extension (90/90 test): within 20° of full extension | Hip Flexion (SLR): 70–90°",
+    "palpation": "Posterior thigh muscle bellies and cord-like medial/lateral tendons framing the popliteal fossa.",
+    "injuriesAndRedFlags": [
+      "Proximal/mid-belly eccentric hamstring strain (sprinting late swing phase)",
+      "Proximal hamstring tendinopathy (deep ischial tuberosity pain with sitting)",
+      "Red Flag: Sudden pop + large posterior bruise + palpable tendon defect at ischial tuberosity = proximal avulsion"
+    ],
+    "specialTests": [
+      { "name": "Active Knee Extension (90/90)", "purpose": "Quantifies hamstring flexibility and symmetry." },
+      { "name": "Puranen-Orava / Bent-Knee Stretch", "purpose": "Provokes proximal hamstring tendinopathy pain." }
+    ],
+    "rehabProgression": {
+      "acute": "Pain-free submaximal isometrics (mid-range), avoid aggressive early static stretching.",
+      "mobility": "Askling L-protocol gentle dynamic elongation drills in pain-free arc.",
+      "strengthening": "Romanian deadlifts, eccentric sliders, progressive Nordic hamstring curls & sprinting buildup."
+    },
+    "linkedRoots": ["L5", "S1", "S2"]
+  },
+  {
+    "id": "gastrocnemius_achilles",
+    "name": "Gastrocnemius, Soleus & Achilles Tendon",
+    "aliases": ["gastrocnemius", "soleus", "achilles", "calcaneal tendon", "triceps surae", "gastrocnemius.l", "gastrocnemius.r"],
+    "system": "muscles",
+    "region": "ankle_foot",
+    "origin": "Gastrocnemius: medial/lateral femoral condyles; Soleus: soleal line of tibia & fibular head",
+    "insertion": "Posterior calcaneal tuberosity via calcaneal (Achilles) tendon",
+    "innervation": "Tibial nerve (S1–S2)",
+    "bloodSupply": "Posterior tibial and fibular arteries (watershed hypovascular zone 2–6 cm above calcaneus)",
+    "actions": {
+      "primary": "Powerful ankle plantarflexion (propulsion during walking/running/jumping)",
+      "secondary": "Gastrocnemius assists knee flexion; soleus is primary postural anti-gravity calf stabilizer",
+      "agonists": ["Fibularis longus/brevis", "Tibialis posterior", "Flexor hallucis longus"],
+      "antagonists": ["Tibialis anterior", "Extensor digitorum longus"]
+    },
+    "romReference": "Ankle Plantarflexion: 0–50° | Dorsiflexion: 0–20° (knee extended/flexed)",
+    "palpation": "Trace medial/lateral gastrocnemius heads inferiorly into thick Achilles tendon 2–6 cm proximal to calcaneus (tendinopathy zone).",
+    "injuriesAndRedFlags": [
+      "Mid-portion or insertional Achilles tendinopathy",
+      "Acute Achilles tendon rupture (forced push-off pop, feels like 'kicked in calf')",
+      "Red Flag: Positive Thompson test OR acute unilateral warm swollen calf pain (Wells criteria — rule out DVT!)"
+    ],
+    "specialTests": [
+      { "name": "Thompson (Simmonds) Test", "purpose": "Squeezing calf fails to plantarflex foot in complete Achilles rupture." },
+      { "name": "Silfverskiöld Test", "purpose": "Distinguishes isolated gastrocnemius vs soleus tightness via knee flexion." },
+      { "name": "Single-Leg Heel Raise Test", "purpose": "Functional calf strength/endurance benchmark (~25+ reps normative)." }
+    ],
+    "rehabProgression": {
+      "acute": "Isometric plantarflexion holds (5×45s for tendon analgesia), avoid compressive stretch in insertional cases.",
+      "mobility": "Pain-free gastroc/soleus dorsiflexion mobility if non-irritable.",
+      "strengthening": "Heavy slow resistance (straight-knee & bent-knee calf raises) → energy-storage plyometrics/hopping."
+    },
+    "linkedRoots": ["S1", "S2"]
+  },
+  {
+    "id": "tibialis_anterior",
+    "name": "Tibialis Anterior",
+    "aliases": ["tibialis anterior", "tibialis anterior.l", "tibialis anterior.r", "anterior shin"],
+    "system": "muscles",
+    "region": "ankle_foot",
+    "origin": "Lateral condyle and proximal two-thirds of lateral tibia & interosseous membrane",
+    "insertion": "Medial cuneiform and base of 1st metatarsal",
+    "innervation": "Deep fibular (peroneal) nerve (L4–L5)",
+    "bloodSupply": "Anterior tibial artery",
+    "actions": {
+      "primary": "Ankle dorsiflexion and foot inversion",
+      "secondary": "Controls eccentric forefoot lowering after heel strike; supports medial longitudinal arch",
+      "agonists": ["Extensor hallucis longus", "Extensor digitorum longus"],
+      "antagonists": ["Gastrocnemius", "Soleus", "Fibularis longus"]
+    },
+    "romReference": "Ankle Dorsiflexion: 0–20° | Inversion: 0–35°",
+    "palpation": "Immediately lateral to anterior tibial crest; thick tendon stands out anteriorly crossing ankle mortise with resisted dorsiflexion.",
+    "injuriesAndRedFlags": [
+      "Foot drop (L4/L5 radiculopathy or common fibular nerve palsy at fibular neck)",
+      "Anterior compartment exertional syndrome / shin splints",
+      "Red Flag: Severe escalating deep shin pain out of proportion to exam + passive toe-stretch pain = acute compartment syndrome (EMERGENCY)"
+    ],
+    "specialTests": [
+      { "name": "Heel Walk Screen (L4)", "purpose": "Quick functional screen for dorsiflexion strength & L4 myotome." },
+      { "name": "Knee-to-Wall Dorsiflexion Test", "purpose": "Quantifies closed-chain ankle dorsiflexion (norm >10 cm)." }
+    ],
+    "rehabProgression": {
+      "acute": "AFO brace if foot drop present to prevent tripping; gentle pain-free active dorsiflexion.",
+      "mobility": "Calf lengthening and ankle talocrural posterior glide to reduce dorsiflexion block.",
+      "strengthening": "Banded dorsiflexion/inversion, eccentric heel lowers, dynamic gait clearance drills."
+    },
+    "linkedRoots": ["L4", "L5"]
+  },
+  {
+    "id": "atfl_ankle",
+    "name": "Anterior Talofibular Ligament (ATFL)",
+    "aliases": ["atfl", "anterior talofibular", "lateral ankle", "talofibular", "ankle ligament"],
+    "system": "joints",
+    "region": "ankle_foot",
+    "origin": "Anterior margin of lateral malleolus (distal fibula)",
+    "insertion": "Lateral talar neck",
+    "innervation": "Superficial/deep fibular & sural articular branches",
+    "bloodSupply": "Perforating branch of fibular artery & lateral malleolar network",
+    "actions": {
+      "primary": "Primary restraint to anterior talar translation and ankle inversion (especially in plantarflexion)",
+      "secondary": "Contributes to lateral ankle proprioception",
+      "agonists": ["Fibularis longus & brevis (dynamic evertor stabilizers)"],
+      "antagonists": []
+    },
+    "romReference": "Ankle Dorsiflexion: 0–20° | Plantarflexion: 0–50° | Inversion: 0–35° | Eversion: 0–20°",
+    "palpation": "Just anterior and slightly inferior to tip of lateral malleolus in the soft hollow over talar neck.",
+    "injuriesAndRedFlags": [
+      "Most frequently sprained ligament in the human body (inversion + plantarflexion mechanism)",
+      "Chronic ankle instability (CAI) if proprioception/eversion strength not restored",
+      "Red Flag: Apply Ottawa Ankle Rules — bony tenderness at posterior malleoli/navicular/base of 5th MT or inability to bear weight 4 steps = X-ray!"
+    ],
+    "specialTests": [
+      { "name": "Anterior Drawer Test (Ankle)", "purpose": "Assesses ATFL laxity by translating calcaneus/talus anteriorly in 10–20° PF." },
+      { "name": "Talar Tilt Test", "purpose": "Screens CFL (neutral inversion) and ATFL (plantarflexed inversion) laxity." }
+    ],
+    "rehabProgression": {
+      "acute": "PEACE & LOVE protocol, compression/lace-up brace, early pain-free weight-bearing as tolerated.",
+      "mobility": "Alphabet AROM, posterior talar glides to regain knee-to-wall dorsiflexion.",
+      "strengthening": "Banded eversion (fibularis), single-leg balance/perturbation, cutting & landing agility."
+    },
+    "linkedRoots": ["L5", "S1"]
+  },
+  {
+    "id": "femur",
+    "name": "Femur",
+    "aliases": ["femur", "femur.l", "femur.r", "thigh bone", "femoral head", "femoral neck"],
+    "system": "bones",
+    "region": "hip_pelvis",
+    "origin": "Articulates proximally with pelvic acetabulum (hip joint)",
+    "insertion": "Articulates distally with tibial condyles and patella (knee joint)",
+    "innervation": "Obturator, femoral, and sciatic articular branches",
+    "bloodSupply": "Medial & lateral circumflex femoral arteries (retinacular vessels supply femoral head)",
+    "actions": {
+      "primary": "Longest & strongest load-bearing lever of the human skeleton",
+      "secondary": "Transmits ground reaction forces from knee to pelvis; hosts hip/knee muscle attachments",
+      "agonists": [],
+      "antagonists": []
+    },
+    "romReference": "Hip Flexion: 0–120° | Extension: 0–30° | Abduction: 0–45° | Knee Flexion: 0–135°",
+    "palpation": "Greater trochanter laterally, femoral shaft deep along anterolateral thigh, medial/lateral femoral condyles distally at knee.",
+    "injuriesAndRedFlags": [
+      "Femoral neck stress fracture (runners/RED-S) or geriatric fragility fracture",
+      "Avascular necrosis (AVN) of femoral head disrupting medial circumflex supply",
+      "Red Flag: Shortened, externally rotated leg post-fall OR groin/thigh pain with hop test requires urgent radiograph/MRI"
+    ],
+    "specialTests": [
+      { "name": "Fulcrum Test", "purpose": "Forearm under femur with distal pressure provokes femoral shaft stress fracture pain." },
+      { "name": "Single-Leg Hop / Log Roll", "purpose": "Screens intra-articular hip pathology or femoral neck stress injury." }
+    ],
+    "rehabProgression": {
+      "acute": "Respect orthopedic weight-bearing precautions (NWB/PWB/WBAT); isometric quad/glute activation.",
+      "mobility": "Pain-free hip & knee joint ROM preserving gait mechanics.",
+      "strengthening": "Gradual axial loading progression to restore bone mineral density and dynamic muscle shock absorption."
+    },
+    "linkedRoots": ["L2", "L3", "L4"]
+  },
+  {
+    "id": "scapula",
+    "name": "Scapula",
+    "aliases": ["scapula", "scapula.l", "scapula.r", "shoulder blade", "acromion", "glenoid"],
+    "system": "bones",
+    "region": "shoulder",
+    "origin": "Floats over posterior ribcage (ribs 2–7) forming scapulothoracic articulation",
+    "insertion": "Articulates via glenoid fossa (GH joint) and acromion (AC joint)",
+    "innervation": "Muscular control via Spinal Accessory (XI), Long Thoracic (C5–C7), Dorsal Scapular (C5)",
+    "bloodSupply": "Periscapular arterial anastomosis (suprascapular, dorsal scapular, circumflex scapular)",
+    "actions": {
+      "primary": "Dynamic stable base for glenohumeral elevation via upward rotation, posterior tilt, and external rotation",
+      "secondary": "Elevation, depression, protraction, and retraction (2:1 scapulohumeral rhythm)",
+      "agonists": ["Serratus anterior", "Upper/Middle/Lower trapezius", "Rhomboids"],
+      "antagonists": ["Pectoralis minor (anterior tilt/downward rotation pull)"]
+    },
+    "romReference": "Scapular upward rotation ~60° paired with ~120° GH abduction = 180° overhead reach",
+    "palpation": "Spine of scapula, acromion, medial border, inferior angle (at T7), and coracoid process anteriorly.",
+    "injuriesAndRedFlags": [
+      "Scapular dyskinesis contributing to impingement/rotator cuff pain",
+      "Medial winging (Long Thoracic Nerve palsy → serratus anterior weakness)",
+      "Red Flag: Scapular winging post-trauma/surgery or acute painless loss of elevation requires electrodiagnostic evaluation"
+    ],
+    "specialTests": [
+      { "name": "Scapular Assistance Test (SAT)", "purpose": "Clinician manually assists upward rotation during elevation; decreased pain = dyskinesis." },
+      { "name": "Wall Push-Up Test", "purpose": "Screens serratus anterior winging (medial border lift)." }
+    ],
+    "rehabProgression": {
+      "acute": "Postural cuing, gentle scapular clocks (elevation/depression/retraction), pectoralis minor offloading.",
+      "mobility": "Thoracic spine extension & foam roll mobilization.",
+      "strengthening": "Serratus wall slides, prone Y/T lower & middle trap raises, dynamic overhead control."
+    },
+    "linkedRoots": ["C5", "C6", "C7"]
+  }
+]

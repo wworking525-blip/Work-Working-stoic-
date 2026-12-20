@@ -40,7 +40,21 @@ interface FrontHubProps {
 }
 
 export const FrontHub: React.FC<FrontHubProps> = ({
-  user = { name: 'Dr. Sai', email: 'saiarts9848@gmail.com', isPro: true, streakDays: 14, accuracyRate: 88, completedQuizzes: 34 },
+  user = {
+    id: 'usr-guest',
+    name: 'Guest Scholar',
+    email: '',
+    avatar: '',
+    title: 'Local Session • Sign in to sync',
+    points: 0,
+    streakDays: 0,
+    studyHoursTotal: 0,
+    completedQuizzes: 0,
+    accuracyRate: 0,
+    isAuthenticated: false,
+    isPro: false,
+    tier: 'free',
+  },
   onNavigate,
   onNavigateToAnatomy,
   onNavigateToTutor,

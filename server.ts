@@ -1767,24 +1767,43 @@ app.post('/api/gemini/mcq', aiHeavyGuard, async (req: Request, res: Response) =>
 
   const numQuestions = Math.min(Math.max(1, parseInt(String(count), 10) || 10), 50);
   const trimmedMaterial = material.slice(0, 100000);
-  const safeLevel = safeTrim(level, 'mixed') || 'mixed';
+  const rawLevel = safeTrim(level, 'mixed').toLowerCase();
+  const safeLevel: 'easy' | 'medium' | 'hard' | 'mixed' =
+    rawLevel === 'easy' || rawLevel === 'medium' || rawLevel === 'hard' ? rawLevel : 'mixed';
   const safeSystemName = safeTrim(systemName, 'Human Anatomy') || 'Human Anatomy';
 
   const activeAi = getGenAIClient(apiKey);
+  const letters = ['A', 'B', 'C', 'D'];
+  const leaksSchemaOrReasoning = (text: string) =>
+    /\b(responseSchema|JSON schema|Follow the exact JSON|options"\s*:|correct_index|as an ai|let's think step by step)\b/i.test(text);
 
   try {
-    const systemInstruction = `You are an expert USMLE examination writer.
-Generate ${numQuestions} randomized multiple choice clinical vignette questions.
-Follow the exact JSON schema requested: [{ question: "...", options: ["A", "B", "C", "D"], correct: "A", why: "...", evidence: "...", pearl: "..." }].
-Ensure correct is either the letter or text matching the correct option.`;
+    const levelDirective =
+      safeLevel === 'mixed'
+        ? 'Mix difficulty evenly across "easy", "medium", and "hard".'
+        : `Every single question MUST have difficulty "${safeLevel}".`;
 
-    const prompt = `SOURCE MATERIAL:\n"""${trimmedMaterial}"""\n\nGenerate ${numQuestions} distinct questions.`;
+    const systemInstruction = `You are an expert USMLE examination writer.
+Generate EXACTLY ${numQuestions} distinct, clinical-vignette multiple-choice questions strictly grounded in the source material.
+${levelDirective}
+Output ONLY a valid JSON array matching the response schema. Do NOT include chain-of-thought, markdown fences, or schema instructions inside any field.
+Each item MUST have:
+- question: a complete clinical vignette ending with a question mark (never a placeholder like "Question 1")
+- options: exactly 4 distinct concise answer choices
+- correct: "A", "B", "C", or "D"
+- answer: integer 0..3 matching correct
+- level: "easy", "medium", or "hard"
+- why: concise clinical rationale (2-3 sentences) explaining why the answer is right and distractors are wrong
+- evidence: brief verbatim quote from the source material
+- pearl: one concise high-yield board takeaway`;
+
+    const prompt = `SOURCE MATERIAL:\n"""${trimmedMaterial}"""\n\nGenerate EXACTLY ${numQuestions} distinct ${safeLevel} questions for ${safeSystemName}.`;
 
     const response = await generateWithModelFallback(activeAi, {
       contents: prompt,
       config: {
         systemInstruction,
-        temperature: 0.9,
+        temperature: 0.6,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -1792,7 +1811,6 @@ Ensure correct is either the letter or text matching the correct option.`;
             type: Type.OBJECT,
             properties: {
               question: { type: Type.STRING },
-              q: { type: Type.STRING },
               options: { type: Type.ARRAY, items: { type: Type.STRING } },
               correct: { type: Type.STRING },
               answer: { type: Type.INTEGER },
@@ -1801,7 +1819,7 @@ Ensure correct is either the letter or text matching the correct option.`;
               evidence: { type: Type.STRING },
               pearl: { type: Type.STRING },
             },
-            required: ['options'],
+            required: ['question', 'options', 'correct', 'level', 'why', 'evidence', 'pearl'],
           },
         },
       },
@@ -1811,56 +1829,132 @@ Ensure correct is either the letter or text matching the correct option.`;
     let rawList: any[] = [];
     if (Array.isArray(parsed)) {
       rawList = parsed;
-    } else if (parsed.questions && Array.isArray(parsed.questions)) {
+    } else if (parsed?.questions && Array.isArray(parsed.questions)) {
       rawList = parsed.questions;
-    } else if (parsed.quizzes && Array.isArray(parsed.quizzes)) {
+    } else if (parsed?.quizzes && Array.isArray(parsed.quizzes)) {
       rawList = parsed.quizzes;
     }
 
-    const questionsList = rawList.map((item: any, idx: number) => {
-      const qText = item.question || item.q || `Question ${idx + 1}`;
-      const opts = Array.isArray(item.options) ? item.options : ['Option A', 'Option B', 'Option C', 'Option D'];
+    const seenQuestions = new Set<string>();
+    const validQuestions: any[] = [];
 
-      let answerIdx = 0;
-      if (typeof item.answer === 'number' && item.answer >= 0 && item.answer < opts.length) {
+    for (let idx = 0; idx < rawList.length; idx++) {
+      const item = rawList[idx];
+      if (!item || typeof item !== 'object') continue;
+
+      const qText = safeTrim(item.question || item.q);
+      if (
+        !qText ||
+        qText.length < 20 ||
+        /^question\s*\d+\.?$/i.test(qText) ||
+        leaksSchemaOrReasoning(qText)
+      ) {
+        continue;
+      }
+
+      const normKey = qText.toLowerCase();
+      if (seenQuestions.has(normKey)) continue;
+
+      const opts = Array.isArray(item.options)
+        ? item.options.map((o: unknown) => safeTrim(o)).filter(Boolean)
+        : [];
+      if (opts.length !== 4 || new Set(opts.map((o: string) => o.toLowerCase())).size !== 4) {
+        continue;
+      }
+
+      let answerIdx = -1;
+      if (typeof item.answer === 'number' && Number.isInteger(item.answer) && item.answer >= 0 && item.answer < 4) {
         answerIdx = item.answer;
       } else if (typeof item.correct === 'string') {
         const c = item.correct.trim().toUpperCase();
-        if (c === 'A') answerIdx = 0;
-        else if (c === 'B') answerIdx = 1;
-        else if (c === 'C') answerIdx = 2;
-        else if (c === 'D') answerIdx = 3;
-        else {
-          const found = opts.findIndex((o: string) => o.toLowerCase().trim() === item.correct.toLowerCase().trim());
-          answerIdx = found >= 0 ? found : 0;
+        const letterIdx = letters.indexOf(c);
+        if (letterIdx >= 0) {
+          answerIdx = letterIdx;
+        } else {
+          answerIdx = opts.findIndex((o: string) => o.toLowerCase() === item.correct.trim().toLowerCase());
         }
       }
+      if (answerIdx < 0 || answerIdx > 3) continue;
 
-      return {
-        id: item.id || `q-${idx}`,
+      const rawWhy = safeTrim(item.why);
+      const safeWhy =
+        !rawWhy || leaksSchemaOrReasoning(rawWhy)
+          ? `Option ${letters[answerIdx]} is supported by the source material for ${safeSystemName}.`
+          : rawWhy;
+
+      const rawEvidence = safeTrim(item.evidence);
+      const safeEvidence =
+        !rawEvidence || leaksSchemaOrReasoning(rawEvidence)
+          ? trimmedMaterial.slice(0, 150).trim()
+          : rawEvidence;
+
+      const rawPearl = safeTrim(item.pearl);
+      const safePearl =
+        !rawPearl || leaksSchemaOrReasoning(rawPearl)
+          ? 'Review structure-function correlations for board exams.'
+          : rawPearl;
+
+      const itemLevelRaw = safeTrim(item.level).toLowerCase();
+      const normalizedItemLevel =
+        safeLevel !== 'mixed'
+          ? safeLevel
+          : itemLevelRaw === 'easy' || itemLevelRaw === 'medium' || itemLevelRaw === 'hard'
+          ? itemLevelRaw
+          : 'medium';
+
+      seenQuestions.add(normKey);
+      validQuestions.push({
+        id: safeTrim(item.id) || `q-${idx}`,
         question: qText,
         q: qText,
         options: opts,
-        correct: ['A', 'B', 'C', 'D'][answerIdx] || 'A',
+        correct: letters[answerIdx],
         answer: answerIdx,
-        level: item.level || safeLevel || 'clinical',
-        why: item.why || `Option ${['A', 'B', 'C', 'D'][answerIdx]} is the correct clinical answer based on anatomical principles.`,
-        evidence: item.evidence || trimmedMaterial.slice(0, 150),
-        pearl: item.pearl || 'High-yield board examination pearl.',
-      };
-    });
+        level: normalizedItemLevel,
+        why: safeWhy,
+        evidence: safeEvidence,
+        pearl: safePearl,
+      });
 
-    if (questionsList.length > 0) {
-      return res.json({ questions: questionsList });
+      if (validQuestions.length >= numQuestions) break;
     }
-    throw new Error('Empty questions');
+
+    // Top up strictly to requested count if the LLM returned too few valid items
+    if (validQuestions.length < numQuestions) {
+      const needed = numQuestions - validQuestions.length;
+      const fillLevel = safeLevel === 'mixed' ? 'mixed' : safeLevel;
+      const extras = generateMCQSet(trimmedMaterial, needed + 5, fillLevel, safeSystemName);
+      for (const q of extras) {
+        if (validQuestions.length >= numQuestions) break;
+        const qText = safeTrim((q as any).question || q.q);
+        if (!qText || seenQuestions.has(qText.toLowerCase())) continue;
+        seenQuestions.add(qText.toLowerCase());
+        validQuestions.push({
+          ...q,
+          id: `q-fill-${validQuestions.length}`,
+          question: qText,
+          q: qText,
+          correct: letters[q.answer] || 'A',
+          level: safeLevel !== 'mixed' ? safeLevel : (q.level || 'medium'),
+        });
+      }
+    }
+
+    if (validQuestions.length > 0) {
+      return res.json({ questions: validQuestions.slice(0, numQuestions) });
+    }
+    throw new Error('No valid questions generated');
   } catch {
     console.log('[MCQ Engine] Serving verified clinical board examination questions.');
-    const fallbackMCQs = generateMCQSet(trimmedMaterial, numQuestions, safeLevel, safeSystemName).map((q: any) => ({
-      ...q,
-      question: q.question || q.q,
-      correct: ['A', 'B', 'C', 'D'][q.answer] || 'A',
-    }));
+    const fallbackMCQs = generateMCQSet(trimmedMaterial, numQuestions, safeLevel, safeSystemName)
+      .slice(0, numQuestions)
+      .map((q: any, idx: number) => ({
+        ...q,
+        id: q.id || `q-local-${idx}`,
+        question: q.question || q.q,
+        correct: letters[q.answer] || 'A',
+        level: safeLevel !== 'mixed' ? safeLevel : (q.level || 'medium'),
+      }));
     return res.json({ questions: fallbackMCQs });
   }
 });

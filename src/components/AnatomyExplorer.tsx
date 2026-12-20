@@ -24,7 +24,43 @@ import {
   Tag,
   Search,
   X,
+  User,
+  Bone,
+  Layers,
+  Bookmark,
+  Zap,
+  Shield,
+  Dumbbell,
+  MapPin,
+  Layers2,
 } from 'lucide-react';
+import {
+  PHYSIO_REGIONS,
+  PHYSIO_SYSTEM_FILTERS,
+  PhysioRegionId,
+  PhysioSystemFilter,
+  mapSystemFilterToLayerSet,
+} from '../utils/physioFilter';
+import { PhysioStructureEntry } from '../utils/physioDataLoader';
+import { PhysioInfoPanel } from './PhysioInfoPanel';
+import { NeuroRootDrawer } from './NeuroRootDrawer';
+import { PhysioCardDraft, PhysioStudyCardsModal } from './PhysioStudyCardsModal';
+import { PhysioQuickQuiz } from './PhysioQuickQuiz';
+
+function renderPhysioSystemIcon(id: PhysioSystemFilter) {
+  switch (id) {
+    case 'bones':
+      return <Bone className="w-3.5 h-3.5 shrink-0" />;
+    case 'muscles':
+      return <Dumbbell className="w-3.5 h-3.5 shrink-0" />;
+    case 'joints':
+      return <Shield className="w-3.5 h-3.5 shrink-0" />;
+    case 'nerves':
+      return <Zap className="w-3.5 h-3.5 shrink-0" />;
+    default:
+      return <Layers className="w-3.5 h-3.5 shrink-0" />;
+  }
+}
 
 interface StructureIndexItem {
   id: string;
@@ -60,6 +96,8 @@ interface AnatomyExplorerProps {
   onSelectSystemForTutor: (system: AnatomySystem) => void;
   onSelectSystemForMCQ: (system: AnatomySystem) => void;
   onAskTutorWithTopic: (topic: string, material: string) => void;
+  onPracticeMCQWithTopic?: (topic: string, material: string) => void;
+  syncToCloud?: boolean;
 }
 
 export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
@@ -68,8 +106,11 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   onSelectSystemForTutor,
   onSelectSystemForMCQ,
   onAskTutorWithTopic,
+  onPracticeMCQWithTopic,
+  syncToCloud = false,
 }) => {
   const canvasRef = useRef<AnatomyCanvas3DHandle | null>(null);
+  const infoPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [bodySex, setBodySex] = useState<BodySex>(
     system?.id === 'female_reproductive' ? 'female' : 'male'
@@ -77,8 +118,17 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   const [selectedPart, setSelectedPart] = useState<AnatomyPartDef | null>(null);
   const [isolatedPartId, setIsolatedPartId] = useState<string | null>(null);
   const [explodedProgress, setExplodedProgress] = useState<number>(0);
+  const [superficialOpacity, setSuperficialOpacity] = useState<number>(1);
+  const [peelSuperficial, setPeelSuperficial] = useState<boolean>(false);
+  const [physioSystemFilter, setPhysioSystemFilter] = useState<PhysioSystemFilter>('all');
+  const [regionFilter, setRegionFilter] = useState<PhysioRegionId>('all');
   const [renderMode, setRenderMode] = useState<'realistic' | 'xray' | 'wireframe'>('realistic');
   const [showPartLabels, setShowPartLabels] = useState<boolean>(true);
+  const [neuroDrawerOpen, setNeuroDrawerOpen] = useState<boolean>(false);
+  const [highlightRoots, setHighlightRoots] = useState<string[]>([]);
+  const [studyCardsOpen, setStudyCardsOpen] = useState<boolean>(false);
+  const [cardDraft, setCardDraft] = useState<PhysioCardDraft | null>(null);
+  const [quickQuizOpen, setQuickQuizOpen] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>(
     'All anatomical systems loaded successfully.'
   );
@@ -198,16 +248,16 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
     }
   }, [system?.id]);
 
-  // Active layers state (default: authentic muscular and visceral organ systems visible, skeleton off to prevent occlusion)
+  // Default strictly to Physiotherapy MSK & Neuromuscular layers (no visceral/organ clutter)
   const [activeLayers, setActiveLayers] = useState<Record<AnatomicalLayerKey, boolean>>({
-    skin: system?.id === 'female_reproductive',
+    skin: false,
     muscles: true,
-    skeleton: false,
-    organs: true,
+    skeleton: true,
+    organs: false,
     nervous: true,
-    circulatory: true,
+    circulatory: false,
     lymphatic: false,
-    joints: false,
+    joints: true,
   });
 
   // Auto-align body model when user navigates into female/male reproductive systems externally
@@ -291,32 +341,66 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   };
 
   const handleShowCompleteBody = () => {
-    setActiveLayers(
-      bodySex === 'female'
-        ? {
-            skin: true,
-            muscles: false,
-            skeleton: true,
-            organs: true,
-            nervous: true,
-            circulatory: true,
-            lymphatic: false,
-            joints: true,
-          }
-        : {
-            skin: false,
-            muscles: true,
-            skeleton: false,
-            organs: true,
-            nervous: true,
-            circulatory: true,
-            lymphatic: false,
-            joints: false,
-          }
-    );
+    setPhysioSystemFilter('all');
+    setRegionFilter('all');
+    setPeelSuperficial(false);
+    setSuperficialOpacity(1);
+    setActiveLayers({
+      skin: false,
+      muscles: true,
+      skeleton: true,
+      organs: false,
+      nervous: true,
+      circulatory: false,
+      lymphatic: false,
+      joints: true,
+    });
     setIsolatedPartId(null);
     setExplodedProgress(0);
+    canvasRef.current?.unhideAll();
     canvasRef.current?.resetView();
+  };
+
+  const handleSelectPhysioSystem = (filter: PhysioSystemFilter) => {
+    setPhysioSystemFilter(filter);
+    setPeelSuperficial(false);
+    setIsolatedPartId(null);
+    setActiveLayers(mapSystemFilterToLayerSet(filter));
+    if (filter === 'bones') setStructureLayerFilter('skeleton');
+    else if (filter === 'muscles') setStructureLayerFilter('muscles');
+    else if (filter === 'joints') setStructureLayerFilter('joints');
+    else if (filter === 'nerves') setStructureLayerFilter('nervous');
+    else setStructureLayerFilter('all');
+  };
+
+  const handleSelectRegion = (region: PhysioRegionId) => {
+    setRegionFilter(region);
+    setIsolatedPartId(null);
+    canvasRef.current?.focusRegion(region);
+  };
+
+  const handleOpenDetails = () => {
+    infoPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleSaveStudyCard = (entry: PhysioStructureEntry | null, part: AnatomyPartDef) => {
+    setCardDraft({
+      structureId: part.id,
+      structureName: entry ? entry.name : part.name,
+      region: entry ? entry.region : regionFilter !== 'all' ? regionFilter : 'general',
+      origin: entry?.origin,
+      insertion: entry?.insertion,
+      nerve: entry?.innervation,
+      action: entry?.actions.primary,
+      specialTest: entry?.specialTests[0]?.name,
+      notes: entry ? entry.palpation : part.highYieldFact,
+    });
+    setStudyCardsOpen(true);
+  };
+
+  const handleOpenNeuroRoots = (roots: string[]) => {
+    setHighlightRoots(roots);
+    setNeuroDrawerOpen(true);
   };
 
   const handleIsolateSelected = () => {
@@ -337,13 +421,13 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-black text-white text-[11px] font-mono uppercase tracking-wider">
             <Box className="w-3.5 h-3.5" />
-            <span>Advanced 3D Human Anatomy System</span>
+            <span>Physiotherapy 3D MSK &amp; Neuro Atlas</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900">
-            Interactive 3D Anatomical Atlas
+            Interactive 3D Physiotherapy Atlas
           </h1>
           <p className="text-xs text-zinc-600 max-w-2xl leading-relaxed">
-            Exploded disassembly, multi-layer peel, realistic PBR organ rendering, and USMLE clinical dossiers.
+            Musculoskeletal &amp; neuromuscular layers, exploded disassembly, muscle peeling, special tests, and C4–S2 dermatomes.
           </p>
         </div>
 
@@ -366,7 +450,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               }`}
               title="Adult Male Whole Body (Z-Anatomy)"
             >
-              <span>♂</span>
+              <User className="w-3.5 h-3.5 shrink-0" />
               <span>Male Body</span>
             </button>
             <button
@@ -381,7 +465,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               }`}
               title="Adult Female Whole Body (Human Reference Atlas + BodyParts3D)"
             >
-              <span>♀</span>
+              <User className="w-3.5 h-3.5 shrink-0" />
               <span>Female Body</span>
             </button>
           </div>
@@ -415,78 +499,101 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
           )}
 
           <button
-            onClick={handleShowCompleteBody}
-            className="px-3.5 py-2 rounded border border-zinc-300 hover:border-black text-zinc-900 hover:bg-zinc-50 font-medium text-xs flex items-center gap-1.5 transition-colors"
+            type="button"
+            onClick={() => {
+              setHighlightRoots([]);
+              setNeuroDrawerOpen(true);
+            }}
+            className="px-3 py-2 rounded border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="C4–S2 Dermatomes, Myotomes & Reflexes Quick-Lookup"
           >
-            <Activity className="w-3.5 h-3.5 text-black" />
-            <span>Reset Complete Body</span>
+            <Zap className="w-3.5 h-3.5 text-violet-700" />
+            <span>C4–S2 Roots</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCardDraft(null);
+              setStudyCardsOpen(true);
+            }}
+            className="px-3 py-2 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="CozyNotes-style Physio Study Cards"
+          >
+            <Bookmark className="w-3.5 h-3.5 text-amber-700" />
+            <span>Study Cards</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickQuizOpen(true)}
+            className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            title="Offline Muscle-Action & Special-Test Rapid-Fire Quiz"
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Quick Quiz</span>
+          </button>
+
+          <button
+            onClick={handleShowCompleteBody}
+            className="px-3 py-2 rounded border border-zinc-300 hover:border-black text-zinc-900 hover:bg-zinc-50 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RotateCw className="w-3.5 h-3.5 text-black" />
+            <span>Reset</span>
           </button>
         </div>
       </div>
 
-      {/* Clinical Systems Selector Bar */}
-      <div className="flex flex-wrap items-center gap-1.5 pb-1 text-xs">
-        <span className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1">
-          Clinical System:
-        </span>
-        {ANATOMICAL_SYSTEMS.map((sys) => {
-          const isActive = system.id === sys.id;
-          return (
-            <button
-              key={sys.id}
-              onClick={() => {
-                onSelectSystem?.(sys);
-                if (sys.id === 'female_reproductive') {
-                  if (bodySex !== 'female') {
-                    setBodySex('female');
-                    setSelectedPart(null);
-                    setExplodedProgress(0);
-                  }
-                  setActiveLayers({ skin: true, muscles: false, skeleton: true, organs: true, nervous: false, circulatory: false, lymphatic: false, joints: false });
-                  setStructureLayerFilter('organs');
-                } else if (sys.id === 'male_reproductive') {
-                  if (bodySex !== 'male') {
-                    setBodySex('male');
-                    setSelectedPart(null);
-                    setExplodedProgress(0);
-                  }
-                  setActiveLayers({ skin: false, muscles: false, skeleton: true, organs: true, nervous: false, circulatory: false, lymphatic: false, joints: false });
-                  setStructureLayerFilter('organs');
-                } else if (sys.id === 'skeletal') {
-                  setActiveLayers({ skin: false, muscles: false, skeleton: true, organs: false, nervous: false, circulatory: false, lymphatic: false, joints: true });
-                  setStructureLayerFilter('skeleton');
-                } else if (sys.id === 'muscular') {
-                  setActiveLayers({ skin: false, muscles: true, skeleton: false, organs: false, nervous: false, circulatory: false, lymphatic: false, joints: false });
-                  setStructureLayerFilter('muscles');
-                } else if (sys.id === 'cardiovascular') {
-                  setActiveLayers({ skin: bodySex === 'female', muscles: false, skeleton: false, organs: true, nervous: false, circulatory: true, lymphatic: false, joints: false });
-                  setStructureLayerFilter('circulatory');
-                } else if (sys.id === 'nervous') {
-                  setActiveLayers({ skin: bodySex === 'female', muscles: false, skeleton: false, organs: false, nervous: true, circulatory: false, lymphatic: false, joints: false });
-                  setStructureLayerFilter('nervous');
-                } else if (sys.id === 'respiratory' || sys.id === 'digestive') {
-                  setActiveLayers({ skin: bodySex === 'female', muscles: false, skeleton: false, organs: true, nervous: false, circulatory: false, lymphatic: false, joints: false });
-                  setStructureLayerFilter('organs');
-                } else if (sys.id === 'lymphatic') {
-                  setActiveLayers({ skin: bodySex === 'female', muscles: false, skeleton: false, organs: false, nervous: false, circulatory: false, lymphatic: true, joints: false });
-                  setStructureLayerFilter('lymphatic');
-                } else {
-                  setActiveLayers({ skin: bodySex === 'female', muscles: bodySex !== 'female', skeleton: bodySex === 'female', organs: true, nervous: true, circulatory: true, lymphatic: false, joints: bodySex === 'female' });
-                  setStructureLayerFilter('all');
-                }
-                setIsolatedPartId(null);
-              }}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all shrink-0 flex items-center gap-1.5 ${
-                isActive
-                  ? 'bg-black text-white shadow-xs'
-                  : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
-              }`}
-            >
-              <span>{sys.icon}</span>
-              <span>{sys.name.split(' (')[0]}</span>
-            </button>
-          );
-        })}
+      {/* Physiotherapy System & Clinical Region Filter Strip */}
+      <div className="bg-white border border-zinc-200 rounded-xl p-3 shadow-xs space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
+            <Layers className="w-3 h-3" />
+            <span>System:</span>
+          </span>
+          {PHYSIO_SYSTEM_FILTERS.map((sf) => {
+            const isActive = physioSystemFilter === sf.id;
+            return (
+              <button
+                key={sf.id}
+                type="button"
+                onClick={() => handleSelectPhysioSystem(sf.id)}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                  isActive
+                    ? 'bg-black text-white shadow-xs'
+                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
+                }`}
+              >
+                {renderPhysioSystemIcon(sf.id)}
+                <span>{sf.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-100">
+          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
+            <MapPin className="w-3 h-3" />
+            <span>Region:</span>
+          </span>
+          {PHYSIO_REGIONS.map((reg) => {
+            const isActive = regionFilter === reg.id;
+            return (
+              <button
+                key={reg.id}
+                type="button"
+                onClick={() => handleSelectRegion(reg.id)}
+                className={`px-2.5 py-1 rounded-full font-semibold transition-all shrink-0 cursor-pointer border ${
+                  isActive
+                    ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                    : 'bg-zinc-50 hover:bg-sky-50 text-zinc-700 border-zinc-200 hover:border-sky-300'
+                }`}
+              >
+                {reg.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Container: 3D Viewer + Sidebar Matching User HTML Reference */}
@@ -508,6 +615,10 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
             onIsolatePart={setIsolatedPartId}
             showPartLabels={showPartLabels}
             onTogglePartLabels={setShowPartLabels}
+            superficialOpacity={superficialOpacity}
+            peelSuperficial={peelSuperficial}
+            regionFilter={regionFilter}
+            onOpenDetails={handleOpenDetails}
           />
         </div>
 
@@ -535,7 +646,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                       : 'bg-zinc-100 text-zinc-800 border-zinc-200'
                   }`}
                 >
-                  {bodySex === 'female' ? '♀ Female' : '♂ Male'}
+                  {bodySex === 'female' ? 'Female' : 'Male'}
                 </span>
               </div>
             </div>
@@ -731,7 +842,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                       />
                       <span>Body Surface (Skin)</span>
                     </span>
-                    <span className="text-[10px] font-mono text-rose-600">♀ Shell</span>
+                    <span className="text-[10px] font-mono text-rose-600">Shell</span>
                   </label>
                 )}
 
@@ -865,7 +976,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               {/* Exploded Separation Slider */}
               <div className="space-y-1 pt-1">
                 <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700">
-                  <span>Exploded Separation:</span>
+                  <span>Exploded View (Spread Apart):</span>
                   <span className="font-mono bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
                     {Math.round(explodedProgress * 100)}%
                   </span>
@@ -879,6 +990,39 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   onChange={(e) => setExplodedProgress(parseFloat(e.target.value))}
                   className="w-full accent-black cursor-pointer h-1.5 bg-zinc-200 rounded-lg"
                 />
+              </div>
+
+              {/* Layer Peeling & Muscle Depth Transparency */}
+              <div className="space-y-1.5 pt-2 border-t border-zinc-100">
+                <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700">
+                  <span>Muscle Depth / Opacity:</span>
+                  <span className="font-mono bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200">
+                    {peelSuperficial ? 'Peeled' : `${Math.round(superficialOpacity * 100)}%`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.05"
+                  max="1"
+                  step="0.01"
+                  value={superficialOpacity}
+                  disabled={peelSuperficial}
+                  onChange={(e) => setSuperficialOpacity(parseFloat(e.target.value))}
+                  className="w-full accent-sky-600 cursor-pointer h-1.5 bg-zinc-200 rounded-lg disabled:opacity-40"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPeelSuperficial((prev) => !prev)}
+                  className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                    peelSuperficial
+                      ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                      : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
+                  }`}
+                  title="Peel back superficial muscles to inspect rotator cuff, ligaments, joint capsules & nerves"
+                >
+                  <Layers2 className="w-3.5 h-3.5" />
+                  <span>{peelSuperficial ? 'Restore Superficial Muscles' : 'Peel Layer (Inspect Deep)'}</span>
+                </button>
               </div>
 
               {/* Render Modes */}
@@ -919,16 +1063,16 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               </div>
             </div>
 
-            {/* Selected Anatomy Dossier */}
-            <div className="section space-y-2 border-t border-zinc-100 pt-3">
+            {/* Structured Physiotherapy Info Panel */}
+            <div ref={infoPanelRef} className="section space-y-2 border-t border-zinc-100 pt-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-zinc-700 uppercase tracking-wider">
-                  Selected Anatomy
+                  Physio Structure Details
                 </h3>
                 {selectedPart && (
                   <button
                     onClick={() => setSelectedPart(null)}
-                    className="text-[11px] text-zinc-400 hover:text-black"
+                    className="text-[11px] text-zinc-400 hover:text-black cursor-pointer"
                   >
                     Clear
                   </button>
@@ -940,60 +1084,22 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 className="bg-zinc-50 border border-zinc-200 p-3 rounded-lg text-xs leading-relaxed overflow-wrap-anywhere space-y-2"
               >
                 {selectedPart ? (
-                  <>
-                    <div className="border-b border-zinc-200 pb-2">
-                      <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
-                        <span className="w-2 h-2 rounded-full bg-black animate-pulse" />
-                        <h4 className="font-extrabold text-zinc-900 text-sm">
-                          {selectedPart.name}
-                        </h4>
-                        {selectedPart.ta2Id && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-100 text-sky-800 border border-sky-200">
-                            {selectedPart.ta2Id}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] italic text-zinc-500 font-serif">
-                        {selectedPart.latinName}
-                      </p>
-                    </div>
-
-                    <p className="text-zinc-700 text-xs">
-                      {selectedPart.description}
-                    </p>
-
-                    {selectedPart.highYieldFact && (
-                      <div className="bg-white p-2 rounded border border-zinc-200 text-[11px] text-zinc-800">
-                        <span className="font-bold text-black">USMLE Pearl: </span>
-                        {selectedPart.highYieldFact}
-                      </div>
-                    )}
-
-                    <div className="pt-1 flex flex-col gap-1.5">
-                      <button
-                        onClick={() =>
-                          onAskTutorWithTopic(
-                            `Explain the clinical anatomy and pathology of: ${selectedPart.name}`,
-                            `${selectedPart.name} (${selectedPart.latinName})\n${selectedPart.description}\nUSMLE: ${selectedPart.highYieldFact}`
-                          )
-                        }
-                        className="w-full py-1.5 px-2 bg-black hover:bg-zinc-800 text-white rounded text-xs font-medium flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>Study in AI Tutor</span>
-                      </button>
-
-                      <button
-                        onClick={handleIsolateSelected}
-                        className="w-full py-1.5 px-2 border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-100 rounded text-xs font-medium transition-colors"
-                      >
-                        Isolate Structure
-                      </button>
-                    </div>
-                  </>
+                  <PhysioInfoPanel
+                    part={selectedPart}
+                    onGenerateMCQs={(topic, mat) => {
+                      if (onPracticeMCQWithTopic) {
+                        onPracticeMCQWithTopic(topic, mat);
+                      } else {
+                        onSelectSystemForMCQ(system);
+                      }
+                    }}
+                    onAskTutor={onAskTutorWithTopic}
+                    onSaveStudyCard={handleSaveStudyCard}
+                    onOpenNeuroRoots={handleOpenNeuroRoots}
+                  />
                 ) : (
-                  <p className="text-zinc-500 italic">
-                    Click on any anatomical structure in the 3D viewer to inspect its details, Latin name, system, and clinical function.
+                  <p className="text-zinc-500 italic text-[11px]">
+                    Click any muscle, bone, joint/ligament, or nerve in the 3D viewer to inspect Origin/Insertion, Innervation, ROM, Palpation, Red Flags, Special Tests &amp; Rehab Progression.
                   </p>
                 )}
               </div>
@@ -1023,6 +1129,24 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
             : 'International Anatomical Nomenclature'}
         </div>
       </div>
+      {/* Physiotherapy Study Tool Drawers & Modals (Lazy-Loaded Local JSON) */}
+      <NeuroRootDrawer
+        isOpen={neuroDrawerOpen}
+        onClose={() => setNeuroDrawerOpen(false)}
+        highlightRoots={highlightRoots}
+      />
+
+      <PhysioStudyCardsModal
+        isOpen={studyCardsOpen}
+        onClose={() => setStudyCardsOpen(false)}
+        initialDraft={cardDraft}
+        syncToCloud={syncToCloud}
+      />
+
+      <PhysioQuickQuiz
+        isOpen={quickQuizOpen}
+        onClose={() => setQuickQuizOpen(false)}
+      />
     </div>
   );
 };

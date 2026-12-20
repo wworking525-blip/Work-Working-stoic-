@@ -32,7 +32,14 @@ import {
   Info,
   Tag,
   AlertTriangle,
+  Focus,
+  Layers2,
 } from 'lucide-react';
+import {
+  PhysioRegionId,
+  doesMeshMatchPhysioRegion,
+  getPhysioRegionDef,
+} from '../utils/physioFilter';
 
 export type AnatomicalLayerKey =
   | 'skin'
@@ -44,7 +51,7 @@ export type AnatomicalLayerKey =
   | 'lymphatic'
   | 'joints';
 
-export type CameraViewPreset = 'front' | 'side' | 'back' | 'top';
+export type CameraViewPreset = 'front' | 'side' | 'back' | 'top' | 'perspective';
 
 export interface AnatomyCanvas3DHandle {
   zoomIn: () => void;
@@ -54,6 +61,8 @@ export interface AnatomyCanvas3DHandle {
   setView: (view: CameraViewPreset) => void;
   isolateCurrentPart: () => void;
   showAllStructures: () => void;
+  unhideAll: () => void;
+  focusRegion: (regionId: PhysioRegionId) => void;
   focusStructure: (meshId: string, layerId?: AnatomicalLayerKey) => void;
 }
 
@@ -81,6 +90,14 @@ export interface AnatomyCanvas3DProps {
   onIsolatePart?: (partId: string | null) => void;
   showPartLabels?: boolean;
   onTogglePartLabels?: (show: boolean) => void;
+  /** Opacity for superficial muscle layer peeling / depth inspection (0.05..1) */
+  superficialOpacity?: number;
+  /** When true, peels away superficial muscle layer to reveal deep joints, ligaments & nerves */
+  peelSuperficial?: boolean;
+  /** Clinical physiotherapy region filter for highlight & framing */
+  regionFilter?: PhysioRegionId;
+  /** Callback invoked when user clicks "Structure Details" in the Floating Focus Action Bar */
+  onOpenDetails?: () => void;
 }
 
 const LAYER_CONFIGS: {
@@ -169,6 +186,10 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       onIsolatePart,
       showPartLabels: propShowPartLabels,
       onTogglePartLabels,
+      superficialOpacity = 1,
+      peelSuperficial = false,
+      regionFilter = 'all',
+      onOpenDetails,
     },
     ref
   ) => {
@@ -199,6 +220,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     const meshInitialColorsRef = useRef<Map<THREE.Material, THREE.Color>>(new Map());
     const meshInitialEmissiveRef = useRef<Map<THREE.Material, THREE.Color>>(new Map());
     const isolatedMeshRef = useRef<THREE.Mesh | null>(null);
+    const hiddenMeshIdsRef = useRef<Set<string>>(new Set());
+    const [hiddenCount, setHiddenCount] = useState<number>(0);
 
     // Part Labels State (Adaptive Zoom Density & Visibility Option)
     const [showPartLabels, setShowPartLabels] = useState<boolean>(
@@ -340,8 +363,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       // When zoomed in close (< 1.6m), reveal ALL visible parts in view with tight screen spacing!
       const isCloseZoom = cameraDist < 1.65;
       const isMidZoom = cameraDist < 2.85;
-      const maxLabels = isCloseZoom ? 80 : isMidZoom ? 35 : 14;
-      const minScreenDist = isCloseZoom ? 20 : isMidZoom ? 36 : 54;
+      const maxLabels = isCloseZoom ? 28 : isMidZoom ? 14 : 8;
+      const minScreenDist = isCloseZoom ? 64 : isMidZoom ? 96 : 120;
 
       const candidates: {
         id: string;
@@ -501,6 +524,12 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         camera.position.set(target.x, target.y, target.z - dist);
       } else if (view === 'top') {
         camera.position.set(target.x, target.y + dist, target.z + 0.01);
+      } else if (view === 'perspective') {
+        camera.position.set(
+          target.x + dist * 0.62,
+          target.y + dist * 0.32,
+          target.z + dist * 0.72
+        );
       }
       camera.lookAt(target);
       controls.update();
@@ -563,7 +592,25 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       }
     }, [selectedPart, onIsolatePart, requestFrames]);
 
+    const unhideAll = useCallback(() => {
+      hiddenMeshIdsRef.current.clear();
+      setHiddenCount(0);
+      isolatedMeshRef.current = null;
+      if (onIsolatePart) {
+        onIsolatePart(null);
+      }
+      meshesRef.current.forEach((mesh) => {
+        const layerId = mesh.userData.layer as AnatomicalLayerKey;
+        const layerActive = activeLayersRef.current[layerId] ?? true;
+        mesh.visible = layerActive;
+      });
+      requestFrames(45);
+      triggerRender();
+    }, [onIsolatePart, triggerRender, requestFrames]);
+
     const showAllStructures = useCallback(() => {
+      hiddenMeshIdsRef.current.clear();
+      setHiddenCount(0);
       isolatedMeshRef.current = null;
       if (onIsolatePart) {
         onIsolatePart(null);
@@ -587,12 +634,51 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           cleanMeshName((m.userData.originalName as string) || m.name) === selectedPart.name
       );
       if (targetMesh) {
+        const key = (targetMesh.userData.originalName as string) || targetMesh.name;
+        hiddenMeshIdsRef.current.add(key);
+        hiddenMeshIdsRef.current.add(targetMesh.name);
+        setHiddenCount((prev) => prev + 1);
         targetMesh.visible = false;
         onSelectPartRef.current(null);
         requestFrames(30);
         triggerRender();
       }
     }, [selectedPart, cleanMeshName, triggerRender, requestFrames]);
+
+    const zoomToSelectedPart = useCallback(() => {
+      if (!selectedPart) return;
+      const targetMesh = meshesRef.current.find(
+        (m) =>
+          m.name === selectedPart.id ||
+          m.userData.originalName === selectedPart.id ||
+          cleanMeshName((m.userData.originalName as string) || m.name) === selectedPart.name
+      );
+      if (targetMesh) {
+        animateCameraToMeshRef.current(targetMesh);
+        requestFrames(60);
+      }
+    }, [selectedPart, cleanMeshName, requestFrames]);
+
+    const focusRegion = useCallback(
+      (targetRegion: PhysioRegionId) => {
+        const camera = cameraRef.current;
+        const controls = controlsRef.current;
+        if (!camera || !controls) return;
+        const def = getPhysioRegionDef(targetRegion);
+        const look = new THREE.Vector3(...def.cameraTarget);
+        const viewDir = camera.position.clone().sub(controls.target);
+        if (viewDir.lengthSq() < 0.0001) {
+          viewDir.set(0, 0.1, 1);
+        }
+        viewDir.normalize();
+        cameraAnimRef.current = {
+          targetLook: look,
+          targetPos: look.clone().addScaledVector(viewDir, def.cameraDist),
+        };
+        requestFrames(80);
+      },
+      [requestFrames]
+    );
 
     // Smoothly animate camera to frame a selected mesh
     const animateCameraToMesh = useCallback(
@@ -637,6 +723,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       setView: setCameraView,
       isolateCurrentPart,
       showAllStructures,
+      unhideAll,
+      focusRegion,
       focusStructure: (meshId: string, layerId?: AnatomicalLayerKey) => {
         const cleanTarget = cleanMeshName(meshId).toLowerCase();
         const match = meshesRef.current.find((m) => {
@@ -1244,13 +1332,22 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       const catalogController = new AbortController();
 
       const computeRadialDirection = (mesh: THREE.Mesh) => {
-        const worldPos = new THREE.Vector3();
-        mesh.getWorldPosition(worldPos);
-        const radDir = new THREE.Vector3(worldPos.x, 0, worldPos.z);
-        if (radDir.length() < 0.05) {
-          const lower = mesh.name.toLowerCase();
+        mesh.updateWorldMatrix(true, false);
+        const box = new THREE.Box3().setFromObject(mesh);
+        const center = box.isEmpty()
+          ? mesh.getWorldPosition(new THREE.Vector3())
+          : box.getCenter(new THREE.Vector3());
+        mesh.userData.bboxCenterY = center.y;
+        mesh.userData.bboxCenterAbsX = Math.abs(center.x);
+        const radDir = new THREE.Vector3(
+          center.x - BODY_CENTER.x,
+          (center.y - BODY_CENTER.y) * 0.22,
+          center.z - BODY_CENTER.z
+        );
+        if (radDir.lengthSq() < 0.0025) {
+          const lower = ((mesh.userData.originalName as string) || mesh.name).toLowerCase();
           const isLeft = lower.includes('.l') || lower.includes('_l') || lower.includes('left');
-          radDir.set(isLeft ? 1 : -1, 0, 0.2);
+          radDir.set(isLeft ? 1 : -1, 0, 0.25);
         }
         return radDir.normalize();
       };
@@ -1720,24 +1817,43 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       }
 
       // 4. Set visibility & materials on each individual mesh
+      const hasActiveRegionFilter = regionFilter !== 'all';
       meshesRef.current.forEach((mesh) => {
         const layerId = (mesh.userData.layer as AnatomicalLayerKey) || 'muscles';
         const layerActive = activeLayers[layerId] ?? true;
+        const origName = (mesh.userData.originalName as string) || mesh.name;
+        const isManuallyHidden =
+          hiddenMeshIdsRef.current.has(mesh.name) ||
+          hiddenMeshIdsRef.current.has(origName);
+        const isPeeled = peelSuperficial && layerId === 'muscles';
 
         if (isolatedPartId && targetIsolatedMesh) {
           mesh.visible = mesh === targetIsolatedMesh;
         } else {
-          mesh.visible = layerActive;
+          mesh.visible = layerActive && !isManuallyHidden && !isPeeled;
         }
 
         const isSelected = Boolean(
           selectedPart &&
             (mesh.name === selectedPart.id ||
               mesh.userData.originalName === selectedPart.id ||
-              cleanMeshName((mesh.userData.originalName as string) || mesh.name) === selectedPart.name)
+              cleanMeshName(origName) === selectedPart.name)
         );
 
+        const matchesRegion =
+          !hasActiveRegionFilter ||
+          doesMeshMatchPhysioRegion(
+            origName,
+            cleanMeshName(origName),
+            regionFilter,
+            mesh.userData.bboxCenterY as number | undefined,
+            mesh.userData.bboxCenterAbsX as number | undefined
+          );
+
         const isSkinMesh = Boolean(mesh.userData.isSkinMesh);
+        const isFadedSuperficial =
+          layerId === 'muscles' && superficialOpacity < 0.99 && !isSelected;
+        const isRegionDimmed = hasActiveRegionFilter && !matchesRegion && !isSelected;
 
         // Configure deterministic renderOrder for crisp layering in X-Ray, focus-dim, & translucent skin
         if (renderMode === 'xray') {
@@ -1753,7 +1869,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             mesh.renderOrder = 1; // Muscular soft tissue envelope
           }
         } else {
-          mesh.renderOrder = isSelected ? 10 : isSkinMesh ? 5 : hasFocusedSelection ? 1 : 0;
+          mesh.renderOrder = isSelected ? 10 : isSkinMesh ? 5 : isRegionDimmed ? 0 : hasFocusedSelection || isFadedSuperficial ? 1 : 0;
         }
 
         const origMat = meshInitialMaterialsRef.current.get(mesh);
@@ -1779,6 +1895,12 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               stdMat.color.setHex(0x38bdf8);
               stdMat.emissive.setHex(0x38bdf8);
               stdMat.emissiveIntensity = 1.0;
+            } else if (isRegionDimmed) {
+              stdMat.opacity = 0.05;
+              stdMat.depthWrite = false;
+              stdMat.color.setHex(0x334155);
+              stdMat.emissive.setHex(0x000000);
+              stdMat.emissiveIntensity = 0;
             } else if (isSkinMesh) {
               stdMat.opacity = 0.10;
               stdMat.depthWrite = false;
@@ -1801,8 +1923,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               stdMat.emissive.setHex(0x0c4a6e);
               stdMat.emissiveIntensity = 0.18;
             } else {
-              // Muscular soft tissue: subtle translucent silhouette
-              stdMat.opacity = 0.14;
+              // Muscular soft tissue: subtle translucent silhouette modulated by depth slider
+              stdMat.opacity = Math.min(0.14, 0.14 * superficialOpacity);
               stdMat.depthWrite = false;
               stdMat.color.setHex(0x38bdf8);
               stdMat.emissive.setHex(0x021729);
@@ -1810,9 +1932,9 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             }
           } else if (renderMode === 'wireframe') {
             stdMat.side = THREE.DoubleSide;
-            stdMat.transparent = isSkinMesh;
-            stdMat.opacity = isSkinMesh ? 0.25 : 1.0;
-            stdMat.depthWrite = !isSkinMesh;
+            stdMat.transparent = isSkinMesh || isFadedSuperficial || isRegionDimmed;
+            stdMat.opacity = isRegionDimmed ? 0.08 : isSkinMesh ? 0.25 : isFadedSuperficial ? superficialOpacity : 1.0;
+            stdMat.depthWrite = !isSkinMesh && !isFadedSuperficial && !isRegionDimmed;
             stdMat.wireframe = true;
 
             if (isSelected) {
@@ -1825,7 +1947,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               stdMat.emissiveIntensity = 0;
             }
           } else {
-            // Realistic PBR mode with surround-dimming focus highlighting on selection
+            // Realistic PBR mode with surround-dimming focus, region filter & layer-peel opacity
             if (origColor) stdMat.color.copy(origColor);
             stdMat.wireframe = false;
 
@@ -1836,11 +1958,27 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               stdMat.depthWrite = true;
               stdMat.emissive.setHex(0x38bdf8);
               stdMat.emissiveIntensity = 0.95;
+            } else if (isRegionDimmed) {
+              stdMat.side = THREE.FrontSide;
+              stdMat.transparent = true;
+              stdMat.opacity = 0.09;
+              stdMat.depthWrite = false;
+              stdMat.emissive.setHex(0x000000);
+              stdMat.emissiveIntensity = 0;
             } else if (hasFocusedSelection) {
+              const baseOp = isSkinMesh ? 0.12 : 0.22;
               stdMat.side = isSkinMesh ? THREE.FrontSide : THREE.DoubleSide;
               stdMat.transparent = true;
-              stdMat.opacity = isSkinMesh ? 0.12 : 0.22;
+              stdMat.opacity = isFadedSuperficial ? Math.min(baseOp, superficialOpacity) : baseOp;
               stdMat.depthWrite = false;
+              if (origEmissive) stdMat.emissive.copy(origEmissive);
+              else stdMat.emissive.setHex(0x000000);
+              stdMat.emissiveIntensity = 0;
+            } else if (isFadedSuperficial) {
+              stdMat.side = THREE.FrontSide;
+              stdMat.transparent = true;
+              stdMat.opacity = superficialOpacity;
+              stdMat.depthWrite = superficialOpacity >= 0.92;
               if (origEmissive) stdMat.emissive.copy(origEmissive);
               else stdMat.emissive.setHex(0x000000);
               stdMat.emissiveIntensity = 0;
@@ -1851,7 +1989,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               stdMat.depthWrite = !isSkinMesh;
               if (origEmissive) stdMat.emissive.copy(origEmissive);
               else stdMat.emissive.setHex(0x000000);
-              stdMat.emissiveIntensity = isSkinMesh ? 0.14 : 0;
+              stdMat.emissiveIntensity = hasActiveRegionFilter && matchesRegion ? 0.18 : isSkinMesh ? 0.14 : 0;
             }
           }
         };
@@ -1881,7 +2019,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       requestFrames(60);
       triggerRender();
       scheduleUpdateLabels();
-    }, [activeLayers, selectedPart, isolatedPartId, renderMode, loadedLayersCount, cleanMeshName, triggerRender, requestFrames, scheduleUpdateLabels]);
+    }, [activeLayers, selectedPart, isolatedPartId, renderMode, loadedLayersCount, cleanMeshName, triggerRender, requestFrames, scheduleUpdateLabels, superficialOpacity, peelSuperficial, regionFilter]);
 
     // Re-project labels when visibility, layers, or progress changes
     useEffect(() => {
@@ -1907,7 +2045,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             title="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">＋ Zoom</span>
+            <span className="hidden xl:inline">Zoom</span>
           </button>
 
           <button
@@ -1917,7 +2055,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             title="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">－ Zoom</span>
+            <span className="hidden xl:inline">Out</span>
           </button>
 
           <button
@@ -1973,6 +2111,13 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           >
             Back
           </button>
+          <button
+            onClick={() => setCameraView('perspective')}
+            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            title="3/4 Perspective Isometric View"
+          >
+            3D
+          </button>
 
           <div className="h-4 w-px bg-[#29374a] mx-0.5 shrink-0" />
 
@@ -2019,6 +2164,84 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             </div>
           </div>
         </div>
+
+        {/* Unhide All Pill (shown whenever >= 1 structure is hidden/peeled) */}
+        {hiddenCount > 0 && (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+            <button
+              type="button"
+              onClick={unhideAll}
+              className="px-3 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-bold shadow-lg flex items-center gap-1.5 border border-amber-500/40 transition-colors cursor-pointer"
+              title="Restore all hidden/peeled structures [Alt+H]"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Unhide All ({hiddenCount})</span>
+            </button>
+          </div>
+        )}
+
+        {/* Floating Focus Action Bar (compact Studley/FreeNotes style on mesh selection) */}
+        {selectedPart && (
+          <div
+            role="toolbar"
+            aria-label="Selected structure actions"
+            className="absolute bottom-11 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[94%]"
+          >
+            <div className="flex items-center gap-1 bg-[#0f172a]/95 backdrop-blur-md px-2 py-1.5 rounded-full border border-sky-400/40 shadow-2xl text-white">
+              <span className="hidden sm:inline text-[11px] font-bold text-sky-300 max-w-[130px] truncate pl-1.5 pr-1 border-r border-slate-700">
+                {selectedPart.name}
+              </span>
+              <button
+                type="button"
+                onClick={zoomToSelectedPart}
+                className="px-2.5 py-1 rounded-full hover:bg-sky-600/90 text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                title="Smoothly zoom camera onto selected structure"
+              >
+                <Focus className="w-3.5 h-3.5" />
+                <span>Zoom</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isolatedPartId) {
+                    showAllStructures();
+                  } else {
+                    isolateCurrentPart();
+                  }
+                }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
+                  isolatedPartId
+                    ? 'bg-sky-500 text-white hover:bg-sky-400'
+                    : 'hover:bg-slate-700'
+                }`}
+                title="Isolate selected structure [Shift+H]"
+              >
+                <Layers2 className="w-3.5 h-3.5" />
+                <span>{isolatedPartId ? 'Show All' : 'Isolate'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={hideSelectedPart}
+                className="px-2.5 py-1 rounded-full hover:bg-amber-500/80 text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                title="Temporarily hide / peel selected structure [H]"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Hide</span>
+              </button>
+              {onOpenDetails && (
+                <button
+                  type="button"
+                  onClick={onOpenDetails}
+                  className="px-2.5 py-1 rounded-full bg-white text-zinc-950 hover:bg-sky-100 text-[11px] font-bold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                  title="Open Structured Physiotherapy Details Panel"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Details</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Floating Instructions Overlay */}
         <div

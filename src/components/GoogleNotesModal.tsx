@@ -30,6 +30,7 @@ interface GoogleNotesModalProps {
   onClose: () => void;
   onSendToTutor: (content: string, title: string) => void;
   onSendToMCQ: (content: string, title: string) => void;
+  isAuthenticated?: boolean;
 }
 
 export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
@@ -37,6 +38,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
   onClose,
   onSendToTutor,
   onSendToMCQ,
+  isAuthenticated = false,
 }) => {
   const [notes, setNotes] = useState<GoogleNoteItem[]>(loadGoogleNotesFromStorage());
   const [searchQuery, setSearchQuery] = useState('');
@@ -199,13 +201,19 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
                 <h3 className="font-extrabold text-base md:text-lg text-slate-900 dark:text-white leading-tight">
                   Google Notes &amp; Keep Sync
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Google Keep</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 ${
+                  isAuthenticated
+                    ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800'
+                    : 'bg-zinc-100 text-zinc-700 border-zinc-300'
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${isAuthenticated ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'}`} />
+                  <span>{isAuthenticated ? 'Cloud Sync' : 'Local session'}</span>
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Synced with your Google account • 1-click import into STOIC Tutor
+                {isAuthenticated
+                  ? 'Synced with your account • 1-click import into STOIC Tutor'
+                  : 'Local session — sign in to sync notes across devices'}
               </p>
             </div>
           </div>

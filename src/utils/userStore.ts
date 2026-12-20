@@ -50,17 +50,17 @@ export interface StudyScheduleItem {
 }
 
 const DEFAULT_USER: UserProfile = {
-  id: 'usr-1',
-  name: 'Dr. Sai',
-  email: 'saiarts9848@gmail.com',
-  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-  title: 'USMLE Step 1 Candidate • Clinical Anatomy',
-  points: 329, // Matches screenshot 329 charging points!
-  streakDays: 14,
-  studyHoursTotal: 48.5,
-  completedQuizzes: 34,
-  accuracyRate: 88,
-  isAuthenticated: true,
+  id: 'usr-guest',
+  name: 'Guest Scholar',
+  email: '',
+  avatar: '',
+  title: 'Local Session • Sign in to sync',
+  points: 0,
+  streakDays: 0,
+  studyHoursTotal: 0,
+  completedQuizzes: 0,
+  accuracyRate: 0,
+  isAuthenticated: false,
   isPro: false,
   tier: 'free',
 };

@@ -1,0 +1,146 @@
+[
+  {
+    "id": "q1",
+    "category": "Special Tests",
+    "region": "knee",
+    "question": "Which orthopedic special test has the highest sensitivity for diagnosing an acute ACL rupture?",
+    "options": ["McMurray's Test", "Lachman Test", "Posterior Drawer Test", "Thessaly Test"],
+    "answerIndex": 1,
+    "pearl": "Lachman (20–30° knee flexion) tests anterior tibial translation while minimizing hamstring guarding and posterior horn meniscal blocking."
+  },
+  {
+    "id": "q2",
+    "category": "Muscle Actions",
+    "region": "shoulder",
+    "question": "Which muscle initiates the first 0–15° of glenohumeral abduction and is the most commonly torn rotator cuff tendon?",
+    "options": ["Infraspinatus", "Subscapularis", "Supraspinatus", "Teres Minor"],
+    "answerIndex": 2,
+    "pearl": "Supraspinatus (suprascapular nerve, C5–C6) initiates abduction and compresses the humeral head into the glenoid."
+  },
+  {
+    "id": "q3",
+    "category": "Nerves & Roots",
+    "region": "ankle_foot",
+    "question": "A patient presents with diminished Achilles reflex, lateral foot numbness, and difficulty walking on their toes. Which spinal root is most likely affected?",
+    "options": ["L4", "L5", "S1", "L3"],
+    "answerIndex": 2,
+    "pearl": "S1 = Ankle-jerk reflex, plantarflexion (toe-walk / gastroc-soleus), and lateral/plantar foot dermatome."
+  },
+  {
+    "id": "q4",
+    "category": "Special Tests",
+    "region": "elbow_wrist",
+    "question": "During a pinch test, the patient compensates by flexing their thumb IP joint to hold the paper. This positive Froment's sign indicates weakness of which nerve?",
+    "options": ["Median Nerve", "Radial Nerve", "Ulnar Nerve", "Musculocutaneous Nerve"],
+    "answerIndex": 2,
+    "pearl": "Froment's sign reveals adductor pollicis (ulnar nerve, C8–T1) weakness compensated by flexor pollicis longus (median/AIN)."
+  },
+  {
+    "id": "q5",
+    "category": "Nerves & Roots",
+    "region": "ankle_foot",
+    "question": "Which muscle & spinal root are primarily screened by asking a patient to perform a heel-walk?",
+    "options": ["Gastrocnemius (S1)", "Tibialis Anterior (L4)", "Gluteus Medius (L5)", "Quadriceps (L3)"],
+    "answerIndex": 1,
+    "pearl": "L4 drives ankle dorsiflexion (tibialis anterior via deep fibular nerve) and the patellar knee-jerk reflex."
+  },
+  {
+    "id": "q6",
+    "category": "Special Tests",
+    "region": "shoulder",
+    "question": "Which clinical maneuver places the shoulder in 90° forward flexion with forced passive internal rotation to test subacromial impingement?",
+    "options": ["Speed's Test", "Hawkins-Kennedy Test", "Lift-Off Test", "Bear Hug Test"],
+    "answerIndex": 1,
+    "pearl": "Hawkins-Kennedy compresses the supraspinatus tendon beneath the coracoacromial arch."
+  },
+  {
+    "id": "q7",
+    "category": "Injuries & Red Flags",
+    "region": "cervical_spine",
+    "question": "A patient with acute low back pain develops saddle anesthesia, urinary retention, and bilateral leg weakness. What is the immediate priority?",
+    "options": ["Start McKenzie extension exercises", "Perform a Slump test", "Immediate emergency surgical referral (Cauda Equina)", "Prescribe piriformis stretching"],
+    "answerIndex": 2,
+    "pearl": "Cauda equina syndrome is a true neurosurgical emergency requiring urgent decompression to prevent permanent paralysis/incontinence."
+  },
+  {
+    "id": "q8",
+    "category": "Muscle Actions",
+    "region": "hip_pelvis",
+    "question": "When a patient stands on their right leg and the LEFT pelvis drops, which muscle is weak?",
+    "options": ["Left Gluteus Medius", "Right Gluteus Medius", "Right Piriformis", "Left Quadratus Lumborum"],
+    "answerIndex": 1,
+    "pearl": "Positive Trendelenburg sign occurs on the contralateral side of pelvic drop — pointing to stance-leg (RIGHT) gluteus medius (superior gluteal nerve, L4–S1) weakness."
+  },
+  {
+    "id": "q9",
+    "category": "Special Tests",
+    "region": "ankle_foot",
+    "question": "Squeezing the posterior calf fails to produce passive ankle plantarflexion in a recreational athlete who heard a pop while lunging. What is the test and likely diagnosis?",
+    "options": ["Anterior Drawer — ATFL sprain", "Thompson Test — Achilles rupture", "Silfverskiöld — Soleus tightness", "Talar Tilt — CFL sprain"],
+    "answerIndex": 1,
+    "pearl": "Positive Thompson (Simmonds) test indicates loss of continuity of the calcaneal (Achilles) tendon."
+  },
+  {
+    "id": "q10",
+    "category": "Nerves & Roots",
+    "region": "elbow_wrist",
+    "question": "Which spinal nerve root is most frequently compromised by cervical disc herniation, causing triceps weakness and middle finger paresthesia?",
+    "options": ["C5", "C6", "C7", "C8"],
+    "answerIndex": 2,
+    "pearl": "C7 = C6–C7 disc level, triceps reflex, elbow extension, wrist flexion, middle finger dermatome."
+  },
+  {
+    "id": "q11",
+    "category": "Special Tests",
+    "region": "hip_pelvis",
+    "question": "A Straight Leg Raise reproduces radiating pain below the knee at 45° hip flexion. Which test provides the highest specificity for confirming lumbar disc herniation?",
+    "options": ["Ely's Test", "Crossed (Well-Leg) SLR", "Pace Sign", "FABER Test"],
+    "answerIndex": 1,
+    "pearl": "Crossed SLR (lifting the unaffected leg causes pain in the affected leg) has ~90% specificity for nerve root compression."
+  },
+  {
+    "id": "q12",
+    "category": "Special Tests",
+    "region": "elbow_wrist",
+    "question": "Holding both wrists in maximal flexion for 60 seconds reproduces tingling in the thumb, index, middle, and radial ring finger. What is this test?",
+    "options": ["Finkelstein's Test", "Phalen's Test", "Tinel's at Elbow", "Allen's Test"],
+    "answerIndex": 1,
+    "pearl": "Phalen's maneuver narrows the carpal tunnel, provoking median nerve (C6–T1) compression symptoms."
+  },
+  {
+    "id": "q13",
+    "category": "Muscle Actions",
+    "region": "elbow_wrist",
+    "question": "In addition to elbow flexion, what powerful forearm action is performed by the biceps brachii when the elbow is flexed to 90°?",
+    "options": ["Pronation", "Supination", "Ulnar deviation", "Wrist extension"],
+    "answerIndex": 1,
+    "pearl": "Biceps brachii inserts on the radial tuberosity — making it the strongest forearm supinator (think turning a screwdriver clockwise with the right hand)."
+  },
+  {
+    "id": "q14",
+    "category": "Injuries & Red Flags",
+    "region": "ankle_foot",
+    "question": "According to the Ottawa Ankle Rules, which finding warrants an ankle radiograph after an inversion sprain?",
+    "options": ["Mild swelling over the ATFL", "Inability to bear weight for 4 steps immediately and in ED", "Bruising over dorsal toes", "Pain with resisted eversion"],
+    "answerIndex": 1,
+    "pearl": "Ottawa rules mandate X-ray for inability to walk 4 steps OR bone tenderness at posterior 6 cm of lateral/medial malleoli, navicular, or base of 5th MT."
+  },
+  {
+    "id": "q15",
+    "category": "Nerves & Roots",
+    "region": "knee",
+    "question": "Which peripheral nerve innervates the quadriceps femoris and mediates the L4 patellar reflex?",
+    "options": ["Sciatic Nerve", "Obturator Nerve", "Femoral Nerve", "Common Fibular Nerve"],
+    "answerIndex": 2,
+    "pearl": "Femoral nerve (L2–L4) powers anterior thigh knee extensors and branches into the sensory saphenous nerve distally."
+  },
+  {
+    "id": "q16",
+    "category": "Special Tests",
+    "region": "shoulder",
+    "question": "Patient stands facing a wall and pushes forward; the medial border of the right scapula lifts sharply off the ribcage. Which nerve and muscle are impaired?",
+    "options": ["Dorsal scapular — Rhomboids", "Long thoracic — Serratus anterior", "Suprascapular — Infraspinatus", "Axillary — Deltoid"],
+    "answerIndex": 1,
+    "pearl": "Classic 'C5, 6, 7 wings to heaven' — long thoracic nerve palsy causes serratus anterior weakness and medial scapular winging."
+  }
+]

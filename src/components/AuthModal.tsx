@@ -244,7 +244,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Dr. Sai / Medical Scholar"
+                  placeholder="e.g. Alex Chen / Physio Scholar"
                   className="w-full text-xs pl-9 pr-3 py-2 rounded border border-zinc-300 bg-white text-zinc-900 focus:outline-none focus:border-black"
                 />
               </div>

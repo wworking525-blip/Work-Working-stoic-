@@ -335,22 +335,34 @@ export function generateVisualStoryboard(material: string, topic?: string, model
   let formula1 = 'Laplace: T = (P × r) / (2h)';
   let formula2 = 'Poiseuille: ΔP = Q × 8ηL / (πr⁴)';
 
-  if (themes.isRespiratory) {
+  const lowerTopic = (topic || '').toLowerCase();
+  const topicIsCardiac = /\b(cardio|heart|aort|ventric|coronary|hemodynam|vascular|systol|diastol)\b/.test(lowerTopic);
+  const topicIsResp = /\b(respirat|lung|alveol|pulmon|surfactant|trachea|bronch)\b/.test(lowerTopic);
+  const topicIsNeuro = /\b(neuro|brain|spinal|cranial|axon|cortex|nerve)\b/.test(lowerTopic);
+  const topicIsRenal = /\b(renal|kidney|nephron|glomerul|henle|urin)\b/.test(lowerTopic);
+  const topicIsSkeletal = /\b(skelet|bone|femur|joint|lever|muscul|osteo)\b/.test(lowerTopic);
+
+  if (topicIsCardiac || (!topicIsResp && !topicIsNeuro && !topicIsRenal && !topicIsSkeletal && themes.isCardiac)) {
+    targetScene2Parts = ['heart_ventricles', 'aorta_tree'];
+    targetScene3Parts = ['heart_ventricles'];
+    formula1 = 'Laplace: T = (P × r) / (2h)';
+    formula2 = 'Poiseuille: ΔP = Q × 8ηL / (πr⁴)';
+  } else if (topicIsResp || themes.isRespiratory) {
     targetScene2Parts = ['lungs_trachea', 'rib_cage'];
     targetScene3Parts = ['lungs_trachea'];
     formula1 = 'Laplace Alveolar: P = 2T / r';
     formula2 = 'Fick Law: V_gas = (A × D × ΔP) / T';
-  } else if (themes.isNeuro) {
+  } else if (topicIsNeuro || themes.isNeuro) {
     targetScene2Parts = ['brain_brainstem', 'spinal_cord'];
     targetScene3Parts = ['brain_brainstem'];
     formula1 = 'Nernst: E = (RT/zF) × ln([ion]_out / [ion]_in)';
     formula2 = 'Conduction Velocity: v ∝ √(axon diameter)';
-  } else if (themes.isRenal) {
+  } else if (topicIsRenal || themes.isRenal) {
     targetScene2Parts = ['kidneys_ureters', 'aorta_tree'];
     targetScene3Parts = ['kidneys_ureters'];
     formula1 = 'GFR: Kf × [(P_gc - P_bs) - (π_gc - π_bs)]';
     formula2 = 'Clearance: C = (U_x × V) / P_x';
-  } else if (themes.isSkeletal) {
+  } else if (topicIsSkeletal || themes.isSkeletal) {
     targetScene2Parts = ['femurs', 'tib_fib', 'pelvis'];
     targetScene3Parts = ['femurs', 'humerus_pair'];
     formula1 = 'Torque: τ = F × d × sin(θ)';

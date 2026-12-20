@@ -1,0 +1,122 @@
+[
+  {
+    "root": "C4",
+    "region": "cervical_spine",
+    "dermatome": "Top of shoulder (acromioclavicular / epaulette area) and supraclavicular region",
+    "myotome": "Shoulder girdle elevation (Upper trapezius, levator scapulae)",
+    "myotomeTest": "Resisted shoulder shrug",
+    "reflex": "None",
+    "nerves": ["Supraclavicular nerves", "Accessory nerve (CN XI - motor assist)"],
+    "clinicalNote": "Classic cape-like shoulder sensory zone; C3–C5 also supply diaphragm via phrenic nerve ('C3, 4, 5 keep the diaphragm alive')."
+  },
+  {
+    "root": "C5",
+    "region": "shoulder",
+    "dermatome": "Lateral upper arm ('regimental badge' over deltoid)",
+    "myotome": "Shoulder abduction (Deltoid, supraspinatus) & elbow flexion (partial biceps)",
+    "myotomeTest": "Resisted shoulder abduction in slight scaption",
+    "reflex": "Biceps reflex (C5–C6)",
+    "nerves": ["Axillary nerve", "Suprascapular nerve", "Musculocutaneous nerve"],
+    "clinicalNote": "Most common cervical radiculopathy after C6/C7; check lateral shoulder sensation and deltoid/supraspinatus strength."
+  },
+  {
+    "root": "C6",
+    "region": "elbow_wrist",
+    "dermatome": "Lateral forearm, thumb, and index finger",
+    "myotome": "Elbow flexion (Biceps, brachioradialis) & wrist extension (ECRL/ECRB)",
+    "myotomeTest": "Resisted elbow flexion & wrist extension",
+    "reflex": "Brachioradialis reflex (C5–C6)",
+    "nerves": ["Musculocutaneous nerve", "Radial nerve", "Median nerve"],
+    "clinicalNote": "C5–C6 disc herniation commonly impairs thumb sensation, brachioradialis reflex, and wrist extension."
+  },
+  {
+    "root": "C7",
+    "region": "elbow_wrist",
+    "dermatome": "Middle finger (palmar & dorsal) and central posterior forearm",
+    "myotome": "Elbow extension (Triceps), wrist flexion (FCR), finger extension",
+    "myotomeTest": "Resisted elbow extension & wrist flexion",
+    "reflex": "Triceps reflex (C7)",
+    "nerves": ["Radial nerve", "Median nerve"],
+    "clinicalNote": "MOST common single cervical nerve root affected by herniated cervical disc (C6–C7 level)."
+  },
+  {
+    "root": "C8",
+    "region": "elbow_wrist",
+    "dermatome": "Medial forearm, ring finger, and little finger (ulnar border)",
+    "myotome": "Finger flexion (FDP/FDS) & thumb extension/ulnar wrist flexion",
+    "myotomeTest": "Resisted distal finger flexion (grip squeeze)",
+    "reflex": "None (subtle finger flexor jerk)",
+    "nerves": ["Ulnar nerve", "Median nerve", "Radial nerve (PIN)"],
+    "clinicalNote": "Differentiate C8 radiculopathy (medial forearm + hand) from ulnar neuropathy (wrist/hand only, spares proximal medial forearm)."
+  },
+  {
+    "root": "T1",
+    "region": "elbow_wrist",
+    "dermatome": "Medial upper arm & medial elbow",
+    "myotome": "Finger abduction & adduction (Dorsal/palmar interossei)",
+    "myotomeTest": "Resisted spreading of fingers (index/pinky abduction)",
+    "reflex": "None",
+    "nerves": ["Ulnar nerve", "Median nerve"],
+    "clinicalNote": "Involved in lower brachial plexus (Klumpke) lesions and thoracic outlet syndrome (TOS)."
+  },
+  {
+    "root": "L2",
+    "region": "hip_pelvis",
+    "dermatome": "Anterior and medial upper-to-mid thigh",
+    "myotome": "Hip flexion (Iliopsoas, rectus femoris)",
+    "myotomeTest": "Resisted hip flexion in sitting",
+    "reflex": "None",
+    "nerves": ["Femoral nerve", "Lumbar plexus branches"],
+    "clinicalNote": "Assess in upper lumbar radiculopathy alongside quadriceps weakness and groin/thigh ache."
+  },
+  {
+    "root": "L3",
+    "region": "knee",
+    "dermatome": "Anterior distal thigh and medial knee",
+    "myotome": "Knee extension (Quadriceps femoris)",
+    "myotomeTest": "Resisted knee extension in sitting",
+    "reflex": "Patellar tendon reflex (L3–L4, mainly L4)",
+    "nerves": ["Femoral nerve", "Obturator nerve"],
+    "clinicalNote": "Classic pain referral into anterior thigh and medial knee; often mimics primary knee osteoarthritis."
+  },
+  {
+    "root": "L4",
+    "region": "ankle_foot",
+    "dermatome": "Medial lower leg, medial malleolus, and medial border of foot / big toe",
+    "myotome": "Ankle dorsiflexion & inversion (Tibialis anterior)",
+    "myotomeTest": "Resisted ankle dorsiflexion / Heel-walk screen",
+    "reflex": "Patellar (Knee-jerk) reflex (L4)",
+    "nerves": ["Deep fibular nerve", "Saphenous nerve (sensory)", "Femoral nerve"],
+    "clinicalNote": "L3–L4 disc herniation causes diminished knee jerk, medial shin numbness, and trouble walking on heels."
+  },
+  {
+    "root": "L5",
+    "region": "ankle_foot",
+    "dermatome": "Lateral lower leg, dorsum of foot, and 1st–3rd web space/toes",
+    "myotome": "Great toe extension (EHL) & hip abduction (Gluteus medius)",
+    "myotomeTest": "Resisted big-toe extension & Trendelenburg screen",
+    "reflex": "Medial hamstring reflex (variable/subtle)",
+    "nerves": ["Common fibular (peroneal) nerve", "Superior gluteal nerve", "Sciatic nerve"],
+    "clinicalNote": "Very common lumbar radiculopathy (L4–L5 disc). Weakness produces foot slap/drop and contralateral pelvic drop."
+  },
+  {
+    "root": "S1",
+    "region": "ankle_foot",
+    "dermatome": "Posterior calf, lateral malleolus, lateral foot, and plantar surface",
+    "myotome": "Ankle plantarflexion (Gastroc/Soleus), foot eversion (Fibularis), hip extension",
+    "myotomeTest": "Single-leg heel raise / Toe-walk screen",
+    "reflex": "Achilles (Ankle-jerk) reflex (S1)",
+    "nerves": ["Tibial nerve", "Sural nerve", "Inferior gluteal nerve", "Sciatic nerve"],
+    "clinicalNote": "L5–S1 disc herniation presents with absent Achilles reflex, lateral foot numbness, and weak calf push-off."
+  },
+  {
+    "root": "S2",
+    "region": "hip_pelvis",
+    "dermatome": "Posterior central thigh and popliteal fossa (and medial buttock)",
+    "myotome": "Knee flexion (Hamstrings) & toe flexion",
+    "myotomeTest": "Resisted knee flexion in prone",
+    "reflex": "Achilles reflex (minor S2 contribution)",
+    "nerves": ["Sciatic nerve", "Tibial nerve", "Nerve to piriformis"],
+    "clinicalNote": "S2–S4 screen: always assess saddle anesthesia and bladder/bowel red flags to rule out Cauda Equina Syndrome!"
+  }
+]

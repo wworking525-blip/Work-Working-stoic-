@@ -1285,7 +1285,7 @@ The skin acts as the dynamic interface between the human organism and the extern
   {
     id: 'female_reproductive',
     name: 'Female Reproductive System',
-    icon: '♀',
+    icon: 'female',
     color: '#ec4899',
     accent: '#db2777',
     shortSummary: 'Internal reproductive tract and gonads supporting gametogenesis, fertilization, gestation, and parturition.',
@@ -1349,7 +1349,7 @@ The female reproductive system is coordinated by cyclical hormonal fluctuations.
   {
     id: 'male_reproductive',
     name: 'Male Reproductive System',
-    icon: '♂',
+    icon: 'male',
     color: '#06b6d4',
     accent: '#0891b2',
     shortSummary: 'Testicular gametogenesis unit and accessory ducts supporting spermatogenesis and testosterone synthesis.',

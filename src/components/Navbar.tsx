@@ -194,14 +194,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* User Profile / Auth Button */}
             <button
               onClick={onOpenAuth}
-              className="flex items-center gap-1.5 px-2 py-1.5 rounded border border-zinc-200 hover:border-black whitespace-nowrap shrink-0 transition-colors"
-              title="Account Settings & Cloud Storage"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-200 hover:border-black whitespace-nowrap shrink-0 transition-colors"
+              title={currentUser.isAuthenticated ? 'Account Settings & Cloud Storage' : 'Sign in to sync your study progress'}
             >
               <div className="w-6 h-6 rounded-full bg-zinc-100 text-zinc-900 font-bold text-[11px] flex items-center justify-center border border-zinc-300 shrink-0">
-                {currentUser.name ? currentUser.name[0].toUpperCase() : 'U'}
+                {currentUser.isAuthenticated && currentUser.name
+                  ? currentUser.name[0].toUpperCase()
+                  : 'S'}
               </div>
               <span className="text-xs font-medium text-zinc-800 hidden xl:inline max-w-[100px] truncate">
-                {currentUser.name || 'Account'}
+                {currentUser.isAuthenticated && currentUser.name ? currentUser.name : 'Sign in'}
               </span>
             </button>
 
@@ -245,7 +247,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="w-full flex items-center gap-2 px-3 py-2 rounded text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 mt-2"
             >
               <Smartphone className="w-4 h-4 text-rose-600" />
-              <span>📱 Install STOIC Mobile App</span>
+              <span>Install STOIC Mobile App</span>
             </button>
           </div>
         )}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { trackUserEvent } from '../utils/dataFlywheel';
+import { renderSimpleMarkdown } from '../utils/renderMarkdown';
 import {
   FileText,
   Upload,
@@ -150,6 +151,26 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
   const materialTextareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const synthesisAbortRef = useRef<AbortController | null>(null);
+  const synthesisModeRef = useRef<string | null>(null);
+
+  // Cancel any in-flight synthesis request when switching to a different mode or unmounting
+  useEffect(() => {
+    return () => {
+      synthesisAbortRef.current?.abort();
+      synthesisAbortRef.current = null;
+      synthesisModeRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (synthesisModeRef.current && synthesisModeRef.current !== mode) {
+      synthesisAbortRef.current?.abort();
+      synthesisAbortRef.current = null;
+      synthesisModeRef.current = null;
+      setLoading(false);
+    }
+  }, [mode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -461,6 +482,12 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
       return;
     }
 
+    // Cancel any previous in-flight synthesis request
+    synthesisAbortRef.current?.abort();
+    const controller = new AbortController();
+    synthesisAbortRef.current = controller;
+    synthesisModeRef.current = targetMode;
+
     setLoading(true);
     setError(null);
     setTextOutput('');
@@ -474,6 +501,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         timeoutMs: 25000,
+        signal: controller.signal,
         body: JSON.stringify({
           material,
           question: question.trim() || undefined,
@@ -481,6 +509,8 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
           apiKey: storedKey || undefined,
         }),
       });
+
+      if (controller.signal.aborted) return;
 
       if (response.ok && response.data && response.data.result) {
         setTextOutput(response.data.result);
@@ -504,6 +534,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
           : null
       );
     } catch (err: any) {
+      if (controller.signal.aborted || err?.name === 'AbortError') return;
       console.error('Synthesis error:', err);
       let localSynthesis = '';
       if (targetMode === 'first_principles') {
@@ -516,7 +547,11 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
       setTextOutput(localSynthesis);
       setError(null);
     } finally {
-      setLoading(false);
+      if (synthesisAbortRef.current === controller) {
+        synthesisAbortRef.current = null;
+        synthesisModeRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -1276,8 +1311,8 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 </div>
               </div>
 
-              <div className="text-xs text-zinc-800 leading-relaxed space-y-3 whitespace-pre-wrap font-sans">
-                {textOutput}
+              <div className="leading-relaxed">
+                {renderSimpleMarkdown(textOutput)}
               </div>
             </div>
           )}
