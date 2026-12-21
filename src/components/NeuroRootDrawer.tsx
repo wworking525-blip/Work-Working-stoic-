@@ -56,7 +56,7 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
                 Dermatomes, Myotomes &amp; Reflexes
               </h3>
               <p className="text-[11px] text-zinc-500">
-                C4–S2 Quick-Lookup • Offline Physio Reference
+                C2–S4 Quick-Lookup • Offline Physio Reference
               </p>
             </div>
           </div>
@@ -84,9 +84,9 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
           <div className="flex items-center gap-1.5 text-[11px] font-semibold">
             {(
               [
-                ['all', 'All (C4–S2)'],
-                ['upper', 'Upper (C4–T1)'],
-                ['lower', 'Lower (L2–S2)'],
+                ['all', 'All (C2–S4)'],
+                ['upper', 'Upper (C2–T1)'],
+                ['lower', 'Lower (L2–S4)'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -109,7 +109,7 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
           {loading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-zinc-500">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Loading C4–S2 reference...</span>
+              <span>Loading C2–S4 reference...</span>
             </div>
           ) : (
             filtered.map((item) => {

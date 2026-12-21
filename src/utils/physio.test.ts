@@ -42,8 +42,24 @@ test('Lazy-loaded physio JSON datasets are valid and clinically populated', asyn
   ]);
 
   assert.ok(structures.length >= 15, 'Should include comprehensive MSK & neuro structures');
-  assert.ok(roots.length === 12, 'Should cover C4–S2 (12 spinal roots)');
-  assert.ok(quizzes.length >= 12, 'Should include rapid-fire offline quiz deck');
+  assert.equal(roots.length, 16, 'Should cover C2–S4 (16 spinal roots)');
+  assert.ok(quizzes.length >= 40, 'Should include merged rapid-fire offline quiz deck (40 cards)');
+
+  const validCats = new Set(['Muscle Actions', 'Special Tests', 'Nerves & Roots', 'Injuries & Red Flags']);
+  const ids = new Set<string>();
+  const dist = [0, 0, 0, 0];
+  for (const q of quizzes) {
+    assert.ok(q.id && !ids.has(q.id), `Duplicate quiz card id: ${q.id}`);
+    ids.add(q.id);
+    assert.ok(validCats.has(q.category), `Invalid quiz category: ${q.category}`);
+    assert.equal(q.options.length, 4, `Quiz card ${q.id} should have 4 options`);
+    assert.ok(q.answerIndex >= 0 && q.answerIndex < 4, `Invalid answerIndex on ${q.id}`);
+    assert.ok(q.question && q.pearl, `Missing question/pearl on ${q.id}`);
+    dist[q.answerIndex] += 1;
+  }
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(dist[i] >= 3, `Expected answer index ${i} to occur at least 3 times, got ${dist[i]}`);
+  }
 
   const match = await findPhysioStructureForPart('supraspinatus.l', 'Supraspinatus (Left)');
   assert.ok(match, 'Should fuzzy-match bilateral GLB mesh name to supraspinatus entry');

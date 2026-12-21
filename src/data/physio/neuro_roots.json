@@ -1,12 +1,41 @@
 [
   {
+    "root": "C2",
+    "region": "cervical_spine",
+    "dermatome": "Posterior scalp / occiput up to vertex (greater occipital)",
+    "myotome": "Upper cervical flexion & rotation (Rectus capitis, Obliquus capitis)",
+    "myotomeTest": "Cervical Flexion-Rotation Test & resisted upper cervical flexion",
+    "reflex": "None standard",
+    "nerves": [
+      "Greater occipital nerve",
+      "Lesser occipital nerve"
+    ],
+    "clinicalNote": "Classic cervicogenic headache referral zone; test Cervical Flexion-Rotation Test (C1–C2)."
+  },
+  {
+    "root": "C3",
+    "region": "cervical_spine",
+    "dermatome": "Lateral neck & submandibular / mastoid region",
+    "myotome": "Cervical lateral flexion (Scalenes, Upper trapezius)",
+    "myotomeTest": "Resisted cervical lateral flexion (scalenes / upper trapezius)",
+    "reflex": "None standard",
+    "nerves": [
+      "Transverse cervical nerve",
+      "Greater auricular nerve"
+    ],
+    "clinicalNote": "Contributes to phrenic nerve (C3–C5 'keeps the diaphragm alive')."
+  },
+  {
     "root": "C4",
     "region": "cervical_spine",
     "dermatome": "Top of shoulder (acromioclavicular / epaulette area) and supraclavicular region",
     "myotome": "Shoulder girdle elevation (Upper trapezius, levator scapulae)",
     "myotomeTest": "Resisted shoulder shrug",
     "reflex": "None",
-    "nerves": ["Supraclavicular nerves", "Accessory nerve (CN XI - motor assist)"],
+    "nerves": [
+      "Supraclavicular nerves",
+      "Accessory nerve (CN XI - motor assist)"
+    ],
     "clinicalNote": "Classic cape-like shoulder sensory zone; C3–C5 also supply diaphragm via phrenic nerve ('C3, 4, 5 keep the diaphragm alive')."
   },
   {
@@ -16,7 +45,11 @@
     "myotome": "Shoulder abduction (Deltoid, supraspinatus) & elbow flexion (partial biceps)",
     "myotomeTest": "Resisted shoulder abduction in slight scaption",
     "reflex": "Biceps reflex (C5–C6)",
-    "nerves": ["Axillary nerve", "Suprascapular nerve", "Musculocutaneous nerve"],
+    "nerves": [
+      "Axillary nerve",
+      "Suprascapular nerve",
+      "Musculocutaneous nerve"
+    ],
     "clinicalNote": "Most common cervical radiculopathy after C6/C7; check lateral shoulder sensation and deltoid/supraspinatus strength."
   },
   {
@@ -26,7 +59,11 @@
     "myotome": "Elbow flexion (Biceps, brachioradialis) & wrist extension (ECRL/ECRB)",
     "myotomeTest": "Resisted elbow flexion & wrist extension",
     "reflex": "Brachioradialis reflex (C5–C6)",
-    "nerves": ["Musculocutaneous nerve", "Radial nerve", "Median nerve"],
+    "nerves": [
+      "Musculocutaneous nerve",
+      "Radial nerve",
+      "Median nerve"
+    ],
     "clinicalNote": "C5–C6 disc herniation commonly impairs thumb sensation, brachioradialis reflex, and wrist extension."
   },
   {
@@ -36,7 +73,10 @@
     "myotome": "Elbow extension (Triceps), wrist flexion (FCR), finger extension",
     "myotomeTest": "Resisted elbow extension & wrist flexion",
     "reflex": "Triceps reflex (C7)",
-    "nerves": ["Radial nerve", "Median nerve"],
+    "nerves": [
+      "Radial nerve",
+      "Median nerve"
+    ],
     "clinicalNote": "MOST common single cervical nerve root affected by herniated cervical disc (C6–C7 level)."
   },
   {
@@ -46,7 +86,11 @@
     "myotome": "Finger flexion (FDP/FDS) & thumb extension/ulnar wrist flexion",
     "myotomeTest": "Resisted distal finger flexion (grip squeeze)",
     "reflex": "None (subtle finger flexor jerk)",
-    "nerves": ["Ulnar nerve", "Median nerve", "Radial nerve (PIN)"],
+    "nerves": [
+      "Ulnar nerve",
+      "Median nerve",
+      "Radial nerve (PIN)"
+    ],
     "clinicalNote": "Differentiate C8 radiculopathy (medial forearm + hand) from ulnar neuropathy (wrist/hand only, spares proximal medial forearm)."
   },
   {
@@ -56,7 +100,10 @@
     "myotome": "Finger abduction & adduction (Dorsal/palmar interossei)",
     "myotomeTest": "Resisted spreading of fingers (index/pinky abduction)",
     "reflex": "None",
-    "nerves": ["Ulnar nerve", "Median nerve"],
+    "nerves": [
+      "Ulnar nerve",
+      "Median nerve"
+    ],
     "clinicalNote": "Involved in lower brachial plexus (Klumpke) lesions and thoracic outlet syndrome (TOS)."
   },
   {
@@ -66,7 +113,10 @@
     "myotome": "Hip flexion (Iliopsoas, rectus femoris)",
     "myotomeTest": "Resisted hip flexion in sitting",
     "reflex": "None",
-    "nerves": ["Femoral nerve", "Lumbar plexus branches"],
+    "nerves": [
+      "Femoral nerve",
+      "Lumbar plexus branches"
+    ],
     "clinicalNote": "Assess in upper lumbar radiculopathy alongside quadriceps weakness and groin/thigh ache."
   },
   {
@@ -76,7 +126,10 @@
     "myotome": "Knee extension (Quadriceps femoris)",
     "myotomeTest": "Resisted knee extension in sitting",
     "reflex": "Patellar tendon reflex (L3–L4, mainly L4)",
-    "nerves": ["Femoral nerve", "Obturator nerve"],
+    "nerves": [
+      "Femoral nerve",
+      "Obturator nerve"
+    ],
     "clinicalNote": "Classic pain referral into anterior thigh and medial knee; often mimics primary knee osteoarthritis."
   },
   {
@@ -86,7 +139,11 @@
     "myotome": "Ankle dorsiflexion & inversion (Tibialis anterior)",
     "myotomeTest": "Resisted ankle dorsiflexion / Heel-walk screen",
     "reflex": "Patellar (Knee-jerk) reflex (L4)",
-    "nerves": ["Deep fibular nerve", "Saphenous nerve (sensory)", "Femoral nerve"],
+    "nerves": [
+      "Deep fibular nerve",
+      "Saphenous nerve (sensory)",
+      "Femoral nerve"
+    ],
     "clinicalNote": "L3–L4 disc herniation causes diminished knee jerk, medial shin numbness, and trouble walking on heels."
   },
   {
@@ -96,7 +153,11 @@
     "myotome": "Great toe extension (EHL) & hip abduction (Gluteus medius)",
     "myotomeTest": "Resisted big-toe extension & Trendelenburg screen",
     "reflex": "Medial hamstring reflex (variable/subtle)",
-    "nerves": ["Common fibular (peroneal) nerve", "Superior gluteal nerve", "Sciatic nerve"],
+    "nerves": [
+      "Common fibular (peroneal) nerve",
+      "Superior gluteal nerve",
+      "Sciatic nerve"
+    ],
     "clinicalNote": "Very common lumbar radiculopathy (L4–L5 disc). Weakness produces foot slap/drop and contralateral pelvic drop."
   },
   {
@@ -106,7 +167,12 @@
     "myotome": "Ankle plantarflexion (Gastroc/Soleus), foot eversion (Fibularis), hip extension",
     "myotomeTest": "Single-leg heel raise / Toe-walk screen",
     "reflex": "Achilles (Ankle-jerk) reflex (S1)",
-    "nerves": ["Tibial nerve", "Sural nerve", "Inferior gluteal nerve", "Sciatic nerve"],
+    "nerves": [
+      "Tibial nerve",
+      "Sural nerve",
+      "Inferior gluteal nerve",
+      "Sciatic nerve"
+    ],
     "clinicalNote": "L5–S1 disc herniation presents with absent Achilles reflex, lateral foot numbness, and weak calf push-off."
   },
   {
@@ -116,7 +182,35 @@
     "myotome": "Knee flexion (Hamstrings) & toe flexion",
     "myotomeTest": "Resisted knee flexion in prone",
     "reflex": "Achilles reflex (minor S2 contribution)",
-    "nerves": ["Sciatic nerve", "Tibial nerve", "Nerve to piriformis"],
+    "nerves": [
+      "Sciatic nerve",
+      "Tibial nerve",
+      "Nerve to piriformis"
+    ],
     "clinicalNote": "S2–S4 screen: always assess saddle anesthesia and bladder/bowel red flags to rule out Cauda Equina Syndrome!"
+  },
+  {
+    "root": "S3",
+    "region": "hip_pelvis",
+    "dermatome": "Medial buttock / inner saddle region",
+    "myotome": "Pelvic floor & external anal sphincter (with S2, S4)",
+    "myotomeTest": "Perianal light-touch screen & urgent bowel/bladder history",
+    "reflex": "Bulbocavernosus / Anal wink (specialist)",
+    "nerves": [
+      "Pudendal nerve (S2–S4)"
+    ],
+    "clinicalNote": "RED FLAG SCREEN: saddle numbness or new bowel/bladder dysfunction mandates urgent cauda equina ER referral."
+  },
+  {
+    "root": "S4",
+    "region": "hip_pelvis",
+    "dermatome": "Perianal skin (central saddle zone)",
+    "myotome": "Pelvic floor & bladder/bowel sphincters (with S2–S3)",
+    "myotomeTest": "Central saddle sensation & urinary retention red-flag screen",
+    "reflex": "Anal wink reflex",
+    "nerves": [
+      "Pudendal nerve (S2–S4)"
+    ],
+    "clinicalNote": "Always ask about urinary retention/overflow incontinence in severe low back pain."
   }
 ]
