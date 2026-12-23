@@ -3,12 +3,10 @@ import {
   Activity,
   AlertTriangle,
   BookmarkPlus,
-  BookOpen,
   ClipboardCheck,
   Compass,
   Dumbbell,
   Hand,
-  HelpCircle,
   Loader2,
   Stethoscope,
   Zap,
@@ -21,16 +19,12 @@ import {
 
 interface PhysioInfoPanelProps {
   part: AnatomyPartDef;
-  onGenerateMCQs: (topic: string, material: string) => void;
-  onAskTutor: (topic: string, material: string) => void;
   onSaveStudyCard: (entry: PhysioStructureEntry | null, part: AnatomyPartDef) => void;
   onOpenNeuroRoots: (highlightRoots: string[]) => void;
 }
 
 export const PhysioInfoPanel: React.FC<PhysioInfoPanelProps> = ({
   part,
-  onGenerateMCQs,
-  onAskTutor,
   onSaveStudyCard,
   onOpenNeuroRoots,
 }) => {
@@ -54,26 +48,6 @@ export const PhysioInfoPanel: React.FC<PhysioInfoPanelProps> = ({
       active = false;
     };
   }, [part.id, part.name]);
-
-  const buildStudyContext = () => {
-    if (!entry) {
-      return `${part.name} (${part.latinName})\nSystem: ${part.layer}\n${part.description}\nClinical Pearl: ${part.highYieldFact}`;
-    }
-    return [
-      `${entry.name} (${part.latinName}) — ${entry.region.replace('_', ' ')}`,
-      `Origin: ${entry.origin}`,
-      `Insertion: ${entry.insertion}`,
-      `Innervation: ${entry.innervation}`,
-      `Blood Supply: ${entry.bloodSupply}`,
-      `Primary Action: ${entry.actions.primary}`,
-      `Secondary Action: ${entry.actions.secondary}`,
-      `Normal ROM: ${entry.romReference}`,
-      `Palpation: ${entry.palpation}`,
-      `Special Tests: ${entry.specialTests.map((t) => `${t.name}: ${t.purpose}`).join('; ')}`,
-      `Injuries & Red Flags: ${entry.injuriesAndRedFlags.join('; ')}`,
-      `Rehab Progression: Acute: ${entry.rehabProgression.acute} | Mobility: ${entry.rehabProgression.mobility} | Strengthening: ${entry.rehabProgression.strengthening}`,
-    ].join('\n');
-  };
 
   if (loading) {
     return (
@@ -274,35 +248,12 @@ export const PhysioInfoPanel: React.FC<PhysioInfoPanelProps> = ({
       <div className="pt-2 border-t border-zinc-200 grid grid-cols-1 gap-1.5">
         <button
           type="button"
-          onClick={() => onGenerateMCQs(entry ? entry.name : part.name, buildStudyContext())}
-          className="w-full py-1.5 px-2.5 bg-black hover:bg-zinc-800 text-white rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          onClick={() => onSaveStudyCard(entry, part)}
+          className="w-full py-1.5 px-2.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
-          <HelpCircle className="w-3.5 h-3.5" />
-          <span>Generate Physio MCQs</span>
+          <BookmarkPlus className="w-3.5 h-3.5" />
+          <span>Save Physio Study Card</span>
         </button>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => onSaveStudyCard(entry, part)}
-            className="py-1.5 px-2 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
-          >
-            <BookmarkPlus className="w-3.5 h-3.5" />
-            <span>Save Card</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onAskTutor(
-                `Explain the MSK physiotherapy assessment, biomechanics, and rehab for: ${entry ? entry.name : part.name}`,
-                buildStudyContext()
-              )
-            }
-            className="py-1.5 px-2 border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-100 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>AI Tutor</span>
-          </button>
-        </div>
       </div>
     </div>
   );

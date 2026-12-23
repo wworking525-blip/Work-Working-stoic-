@@ -6,7 +6,7 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/((?!api/|models/|draco/|data/|images/).*)",
+      "source": "/((?!models/|draco/|data/|images/).*)",
       "destination": "/index.html"
     }
   ],

@@ -2,21 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>STOIC - 3D Anatomy &amp; Clinical Medical Intelligence</title>
-    <meta name="description" content="STOIC: Interactive 3D human anatomy explorer with exploded mechanical assembly views, grounded clinical AI study guide with PDF upload &amp; strict source citations, and high-yield USMLE MCQ generator." />
-    <meta property="og:title" content="STOIC - 3D Anatomy &amp; Clinical Medical Intelligence" />
-    <meta property="og:description" content="STOIC: Interactive 3D human anatomy explorer with exploded mechanical assembly views, grounded clinical AI study guide with PDF upload &amp; strict source citations, and high-yield USMLE MCQ generator." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>STOIC - Interactive 3D Anatomy Viewer</title>
+    <meta name="description" content="Interactive 3D human anatomy explorer optimized for smooth mobile performance with batched geometry, fast BVH raycasting, layer peeling, and TA2 clinical details." />
+    <meta property="og:title" content="STOIC - Interactive 3D Anatomy Viewer" />
+    <meta property="og:description" content="Interactive 3D human anatomy explorer optimized for smooth mobile performance." />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#090d16" />
+    <meta name="theme-color" content="#080d16" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="STOIC" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon.svg" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -41,9 +39,8 @@
       }
     </script>
   </head>
-  <body class="bg-white text-zinc-900 antialiased selection:bg-black selection:text-white">
+  <body class="bg-zinc-50 text-zinc-900 antialiased selection:bg-black selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

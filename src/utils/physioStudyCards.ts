@@ -1,5 +1,4 @@
 import { safeGetStorageItem, safeSetStorageItem } from './userStore';
-import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 
 export type PhysioCardColor = 'sky' | 'emerald' | 'amber' | 'rose' | 'violet';
 
@@ -49,7 +48,7 @@ export function savePhysioStudyCards(cards: PhysioStudyCard[]): void {
 
 export async function addPhysioStudyCard(
   card: Omit<PhysioStudyCard, 'id' | 'updatedAt'>,
-  syncToCloud = false
+  _syncToCloud = false
 ): Promise<PhysioStudyCard[]> {
   const existing = loadPhysioStudyCards();
   const next: PhysioStudyCard = {
@@ -59,33 +58,6 @@ export async function addPhysioStudyCard(
   };
   const updated = [next, ...existing];
   savePhysioStudyCards(updated);
-
-  // Only sync lightweight text note to Supabase if explicitly configured and authenticated
-  if (syncToCloud && isSupabaseConfigured()) {
-    try {
-      const client = getSupabaseClient();
-      if (client) {
-        const contentLines = [
-          card.origin ? `Origin: ${card.origin}` : '',
-          card.insertion ? `Insertion: ${card.insertion}` : '',
-          card.nerve ? `Nerve: ${card.nerve}` : '',
-          card.action ? `Action: ${card.action}` : '',
-          card.specialTest ? `Special Test: ${card.specialTest}` : '',
-          card.notes ? `Notes: ${card.notes}` : '',
-        ].filter(Boolean);
-        await client.from('study_notes').insert({
-          id: next.id,
-          title: `Physio Card: ${card.structureName}`,
-          content: contentLines.join('\n'),
-          category: 'Anatomy',
-          tags: ['physio-card', card.region, ...card.tags],
-        });
-      }
-    } catch {
-      // Silently keep local copy if cloud table unavailable
-    }
-  }
-
   return updated;
 }
 
