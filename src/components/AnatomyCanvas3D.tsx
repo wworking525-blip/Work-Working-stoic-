@@ -88,6 +88,8 @@ export interface AnatomyCanvas3DProps {
   superficialOpacity?: number;
   /** When true, peels away superficial muscle layer to reveal deep joints, ligaments & nerves */
   peelSuperficial?: boolean;
+  /** When true, displays the separated translucent fascia overlay from muscular.glb (hidden by default) */
+  showFascia?: boolean;
   /** Clinical physiotherapy region filter for highlight & framing */
   regionFilter?: PhysioRegionId;
 }
@@ -97,6 +99,7 @@ interface StructureRecord {
   cleanName: string;
   layer: AnatomicalLayerKey;
   isSkinMesh: boolean;
+  isFasciaMesh?: boolean;
   geometry: THREE.BufferGeometry & { boundsTree?: MeshBVH };
   batchMesh?: THREE.BatchedMesh;
   instanceId: number;
@@ -267,6 +270,25 @@ function disposeSceneResources(root: THREE.Object3D | null | undefined): void {
   });
 }
 
+function isFasciaMaterial(mat: THREE.Material | THREE.Material[] | undefined): boolean {
+  const m = Array.isArray(mat) ? mat[0] : mat;
+  return Boolean(m?.name && m.name.trim().toLowerCase() === 'fascia');
+}
+
+function createFasciaMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.25,
+    metalness: 0.02,
+    side: THREE.FrontSide,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    emissive: new THREE.Color(0x38bdf8),
+    emissiveIntensity: 0.08,
+  });
+}
+
 function createLayerMaterial(layerId: AnatomicalLayerKey): THREE.MeshStandardMaterial {
   const isSkin = layerId === 'skin';
   return new THREE.MeshStandardMaterial({
@@ -299,6 +321,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       onTogglePartLabels,
       superficialOpacity: propSuperficialOpacity = 1,
       peelSuperficial = false,
+      showFascia = false,
       regionFilter = 'all',
     },
     ref
@@ -330,6 +353,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     const masterGroupRef = useRef<THREE.Group | null>(null);
     const highlightMeshRef = useRef<THREE.Mesh | null>(null);
     const layerBatchesRef = useRef<Map<AnatomicalLayerKey, LayerBatchEntry>>(new Map());
+    const fasciaBatchRef = useRef<LayerBatchEntry | null>(null);
     const recordsRef = useRef<StructureRecord[]>([]);
     const ownedGeometriesRef = useRef<(THREE.BufferGeometry & { boundsTree?: MeshBVH })[]>([]);
     const hiddenIdsRef = useRef<Set<string>>(new Set());
@@ -375,6 +399,8 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     const superficialOpacityRef = useRef<number>(propSuperficialOpacity);
     const peelSuperficialRef = useRef<boolean>(peelSuperficial);
     peelSuperficialRef.current = peelSuperficial;
+    const showFasciaRef = useRef<boolean>(showFascia);
+    showFasciaRef.current = showFascia;
     const regionFilterRef = useRef<PhysioRegionId>(regionFilter);
     regionFilterRef.current = regionFilter;
 
@@ -748,7 +774,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
 
       for (let i = 0; i < records.length; i++) {
         const rec = records[i];
-        if (!rec.visible || rec.isSkinMesh || rec === selectedRec) continue;
+        if (!rec.visible || rec.isSkinMesh || rec.isFasciaMesh || rec === selectedRec) continue;
         if (!rec.cleanName || /^\?/.test(rec.cleanName)) continue;
         if (!_tmpFrustum.containsPoint(rec.worldCenter)) continue;
 
@@ -1090,6 +1116,44 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         highlightMeshRef.current.matrixWorldNeedsUpdate = true;
       }
 
+      // Sync separated fascia overlay bucket (hidden by default, non-pickable)
+      const fasciaEntry = fasciaBatchRef.current;
+      if (fasciaEntry?.batch) {
+        const fasciaVisible = Boolean(
+          !isolatedRec && active.muscles && !peel && showFasciaRef.current
+        );
+        fasciaEntry.batch.visible = fasciaVisible;
+        const fMat = fasciaEntry.material;
+        if (mode === 'xray') {
+          fMat.wireframe = false;
+          fMat.opacity = 0.08;
+          fMat.depthWrite = false;
+          fMat.emissive.setHex(0x021729);
+          fMat.emissiveIntensity = 0.1;
+          fasciaEntry.batch.renderOrder = 4;
+        } else if (mode === 'wireframe') {
+          fMat.wireframe = true;
+          fMat.opacity = 0.25;
+          fMat.depthWrite = false;
+          fMat.emissive.setHex(0x000000);
+          fMat.emissiveIntensity = 0;
+          fasciaEntry.batch.renderOrder = 4;
+        } else {
+          fMat.wireframe = false;
+          fMat.opacity = hasFocus ? 0.12 : 0.22;
+          fMat.depthWrite = false;
+          fMat.emissive.setHex(0x38bdf8);
+          fMat.emissiveIntensity = 0.08;
+          fasciaEntry.batch.renderOrder = 4;
+        }
+        fMat.needsUpdate = true;
+        for (let i = 0; i < fasciaEntry.records.length; i++) {
+          const rec = fasciaEntry.records[i];
+          rec.visible = fasciaVisible;
+          fasciaEntry.batch.setVisibleAt(rec.instanceId, fasciaVisible);
+        }
+      }
+
       requestFrames(30);
     }, [requestFrames]);
 
@@ -1180,8 +1244,8 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       for (let i = 0; i < records.length; i++) {
         const rec = records[i];
         if (!rec.visible) continue;
-        // Pick through translucent outer skin to select internal structures first
-        if (rec.isSkinMesh) continue;
+        // Pick through translucent outer skin and fascia overlay to select muscles directly
+        if (rec.isSkinMesh || rec.isFasciaMesh) continue;
         // Fast AABB intersection eliminates ~99% of meshes in nanoseconds
         if (!worldRay.intersectBox(rec.worldBox, _tmpVecA)) continue;
         const boxDistSq = worldRay.origin.distanceToSquared(_tmpVecA);
@@ -1711,6 +1775,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         ownedGeometriesRef.current = [];
         recordsRef.current = [];
         layerBatchesRef.current.clear();
+        fasciaBatchRef.current = null;
         bvhQueueRef.current = [];
 
         disposeSceneResources(scene);
@@ -1732,8 +1797,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     const buildLayerBatch = useCallback(
       (
         layerId: AnatomicalLayerKey,
-        items: { mesh: THREE.Mesh; id: string; color: THREE.Color; isSkin: boolean }[],
-        sessionId: number
+        items: { mesh: THREE.Mesh; id: string; color: THREE.Color; isSkin: boolean; isFascia?: boolean }[],
+        sessionId: number,
+        customMaterial?: THREE.MeshStandardMaterial
       ): LayerBatchEntry | null => {
         if (items.length === 0) return null;
 
@@ -1743,6 +1809,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           id: string;
           color: THREE.Color;
           isSkin: boolean;
+          isFascia: boolean;
           geo: THREE.BufferGeometry & { boundsTree?: MeshBVH };
           worldMatrix: THREE.Matrix4;
           localCenter: THREE.Vector3;
@@ -1782,6 +1849,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             id: item.id,
             color: item.color,
             isSkin: item.isSkin,
+            isFascia: Boolean(item.isFascia),
             geo: entry.geo,
             worldMatrix,
             localCenter,
@@ -1791,9 +1859,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
 
         if (prepared.length === 0 || totalVerts === 0 || totalIndices === 0) return null;
 
-        const material = createLayerMaterial(layerId);
+        const material = customMaterial || createLayerMaterial(layerId);
         const batch = new THREE.BatchedMesh(prepared.length, totalVerts, totalIndices, material);
-        batch.name = `batch_${layerId}`;
+        batch.name = customMaterial ? `batch_fascia_overlay` : `batch_${layerId}`;
         batch.perObjectFrustumCulled = true;
         batch.sortObjects = false;
         batch.frustumCulled = true;
@@ -1840,7 +1908,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           }
 
           batch.setMatrixAt(instId, currentWorldMatrix);
-          const visible = Boolean(activeLayersRef.current[layerId]);
+          const visible = p.isFascia
+            ? Boolean(activeLayersRef.current[layerId] && showFasciaRef.current)
+            : Boolean(activeLayersRef.current[layerId]);
           batch.setVisibleAt(instId, visible);
 
           const rec: StructureRecord = {
@@ -1848,6 +1918,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             cleanName: cleanMeshName(p.id),
             layer: layerId,
             isSkinMesh: p.isSkin,
+            isFasciaMesh: p.isFascia,
             geometry: p.geo,
             batchMesh: batch,
             instanceId: instId,
@@ -1867,8 +1938,8 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           layerRecords.push(rec);
           recordsRef.current.push(rec);
 
-          // Queue non-blocking BVH build (prioritize muscles & skeleton first!)
-          if (!p.isSkin) {
+          // Queue non-blocking BVH build (skip skin & fascia overlay meshes!)
+          if (!p.isSkin && !p.isFascia) {
             bvhQueueRef.current.push({ geometry: p.geo, sessionId });
           }
         }
@@ -1909,6 +1980,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       ownedGeometriesRef.current.forEach((g) => g.dispose());
       ownedGeometriesRef.current = [];
       layerBatchesRef.current.clear();
+      fasciaBatchRef.current = null;
       loadedMaleLayersRef.current.clear();
       loadingMaleLayersRef.current.clear();
       recordsRef.current = [];
@@ -2157,7 +2229,8 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
               return obj.name || 'Structure';
             };
 
-            const items: { mesh: THREE.Mesh; id: string; color: THREE.Color; isSkin: boolean }[] = [];
+            const items: { mesh: THREE.Mesh; id: string; color: THREE.Color; isSkin: boolean; isFascia?: boolean }[] = [];
+            const fasciaItems: { mesh: THREE.Mesh; id: string; color: THREE.Color; isSkin: boolean; isFascia?: boolean }[] = [];
             gltf.scene.traverse((child) => {
               if (!(child as THREE.Mesh).isMesh) return;
               const mesh = child as THREE.Mesh;
@@ -2166,13 +2239,34 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
                 cfg.id === 'skeleton'
                   ? new THREE.Color(0xe8ecef)
                   : extractBaseColor(mesh.material, cfg.defaultColor);
-              items.push({ mesh, id, color, isSkin: false });
+              if (cfg.id === 'muscles' && isFasciaMaterial(mesh.material)) {
+                fasciaItems.push({ mesh, id, color, isSkin: false, isFascia: true });
+              } else {
+                items.push({ mesh, id, color, isSkin: false, isFascia: false });
+              }
             });
 
             const entry = buildLayerBatch(cfg.id, items, sessionId);
             if (entry?.batch) {
               layerBatchesRef.current.set(cfg.id, entry);
               masterGroup.add(entry.batch);
+            }
+
+            if (cfg.id === 'muscles' && fasciaItems.length > 0) {
+              const fasciaEntry = buildLayerBatch(
+                'muscles',
+                fasciaItems,
+                sessionId,
+                createFasciaMaterial()
+              );
+              if (fasciaEntry?.batch) {
+                fasciaEntry.batch.visible = Boolean(
+                  activeLayersRef.current.muscles && showFasciaRef.current && !peelSuperficialRef.current
+                );
+                fasciaEntry.batch.renderOrder = 4;
+                fasciaBatchRef.current = fasciaEntry;
+                masterGroup.add(fasciaEntry.batch);
+              }
             }
 
             // Dispose raw GLTF wrapper meshes & materials (batched copies now live in BatchedMesh)
@@ -2245,6 +2339,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       isolatedPartId,
       renderMode,
       peelSuperficial,
+      showFascia,
       regionFilter,
       loadedLayersCount,
       cleanMeshName,

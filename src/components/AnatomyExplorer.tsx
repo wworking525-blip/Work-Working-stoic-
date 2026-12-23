@@ -103,6 +103,7 @@ export const AnatomyExplorer: React.FC = () => {
 
   const [isolatedPartId, setIsolatedPartId] = useState<string | null>(null);
   const [peelSuperficial, setPeelSuperficial] = useState<boolean>(false);
+  const [showFascia, setShowFascia] = useState<boolean>(false);
   const [physioSystemFilter, setPhysioSystemFilter] = useState<PhysioSystemFilter>('all');
   const [regionFilter, setRegionFilter] = useState<PhysioRegionId>('all');
   const [renderMode, setRenderMode] = useState<'realistic' | 'xray' | 'wireframe'>('realistic');
@@ -273,6 +274,7 @@ export const AnatomyExplorer: React.FC = () => {
     setInspectedPart(null);
     setIsolatedPartId(null);
     setPeelSuperficial(false);
+    setShowFascia(false);
     resetImperativeSliders();
     if (nextSex === 'female') {
       setActiveLayers({
@@ -320,6 +322,7 @@ export const AnatomyExplorer: React.FC = () => {
     setPhysioSystemFilter('all');
     setRegionFilter('all');
     setPeelSuperficial(false);
+    setShowFascia(false);
     setActiveLayers({
       skin: false,
       muscles: true,
@@ -451,7 +454,7 @@ export const AnatomyExplorer: React.FC = () => {
             className="px-2.5 py-1.5 rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
           >
             <Zap className="w-3.5 h-3.5 text-violet-700" />
-            <span>C4–S2 Roots</span>
+            <span>C2–S4 Roots</span>
           </button>
 
           <button
@@ -553,6 +556,7 @@ export const AnatomyExplorer: React.FC = () => {
             showPartLabels={showPartLabels}
             onTogglePartLabels={setShowPartLabels}
             peelSuperficial={peelSuperficial}
+            showFascia={showFascia}
             regionFilter={regionFilter}
           />
 
@@ -792,6 +796,21 @@ export const AnatomyExplorer: React.FC = () => {
                     <span>{label}</span>
                   </label>
                 ))}
+
+                {bodySex === 'male' && (
+                  <label className="col-span-2 flex items-center justify-between gap-2 p-2 bg-sky-50/70 hover:bg-sky-50 border border-sky-200 rounded-lg cursor-pointer text-[11px] font-medium text-sky-950 transition-colors">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={showFascia}
+                        onChange={() => setShowFascia((v) => !v)}
+                        className="w-3.5 h-3.5 accent-sky-600 rounded"
+                      />
+                      <span>Fascia Overlay</span>
+                    </span>
+                    <span className="text-[9px] font-mono text-sky-700">Deep Sheet</span>
+                  </label>
+                )}
               </div>
             </div>
 
