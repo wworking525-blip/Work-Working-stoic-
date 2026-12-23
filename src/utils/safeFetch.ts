@@ -3,7 +3,7 @@ export interface SafeFetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-export interface SafeFetchResult<T = any> {
+export interface SafeFetchResult<T = unknown> {
   ok: boolean;
   status: number;
   data?: T;
@@ -26,20 +26,29 @@ function buildFriendlyHttpError(status: number, serverMessage?: string): string 
   return serverMessage || `Request failed (HTTP ${status}).`;
 }
 
-async function tryParseJsonText(rawText: string): Promise<{ parsed?: any; valid: boolean }> {
+async function tryParseJsonText(rawText: string): Promise<{ parsed?: unknown; valid: boolean }> {
   if (!rawText || !rawText.trim()) return { valid: false };
   try {
-    return { parsed: JSON.parse(rawText), valid: true };
+    return { parsed: JSON.parse(rawText) as unknown, valid: true };
   } catch {
     return { valid: false };
   }
+}
+
+function getErrorInfo(err: unknown): { name?: string; message?: string } {
+  if (!err || typeof err !== 'object') return {};
+  const record = err as { name?: unknown; message?: unknown };
+  return {
+    name: typeof record.name === 'string' ? record.name : undefined,
+    message: typeof record.message === 'string' ? record.message : undefined,
+  };
 }
 
 /**
  * Performs a timeout-protected fetch that safely handles 429/503/non-2xx
  * statuses and non-JSON or malformed JSON responses without throwing.
  */
-export async function safeFetchJson<T = any>(
+export async function safeFetchJson<T = unknown>(
   url: string,
   options: SafeFetchOptions = {}
 ): Promise<SafeFetchResult<T>> {
@@ -75,10 +84,12 @@ export async function safeFetchJson<T = any>(
     const { parsed, valid } = await tryParseJsonText(rawText);
 
     if (!res.ok) {
-      const serverMsg =
-        valid && parsed && typeof parsed === 'object'
-          ? parsed.error || parsed.message
-          : undefined;
+      let serverMsg: string | undefined;
+      if (valid && parsed && typeof parsed === 'object') {
+        const payload = parsed as { error?: unknown; message?: unknown };
+        if (typeof payload.error === 'string') serverMsg = payload.error;
+        else if (typeof payload.message === 'string') serverMsg = payload.message;
+      }
       return {
         ok: false,
         status: res.status,
@@ -104,8 +115,9 @@ export async function safeFetchJson<T = any>(
         ? 'Received malformed JSON from server.'
         : 'Received unexpected non-JSON response from server.',
     };
-  } catch (err: any) {
-    if (timedOut || err?.name === 'TimeoutError') {
+  } catch (err: unknown) {
+    const { name, message } = getErrorInfo(err);
+    if (timedOut || name === 'TimeoutError') {
       return {
         ok: false,
         status: 0,
@@ -113,7 +125,7 @@ export async function safeFetchJson<T = any>(
         error: 'Request timed out because the server is busy. Please try again.',
       };
     }
-    if (err?.name === 'AbortError') {
+    if (name === 'AbortError') {
       return {
         ok: false,
         status: 0,
@@ -123,7 +135,7 @@ export async function safeFetchJson<T = any>(
     return {
       ok: false,
       status: 0,
-      error: err?.message || 'Network connection unavailable.',
+      error: message || 'Network connection unavailable.',
     };
   } finally {
     clearTimeout(timer);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Flame, Loader2, RotateCcw, X, XCircle, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Flame, Loader2, RotateCcw, X, XCircle, Zap } from 'lucide-react';
 import { PhysioQuizCard, loadPhysioQuizCards } from '../utils/physioDataLoader';
 
 interface PhysioQuickQuizProps {
@@ -18,6 +18,8 @@ const CATEGORIES = [
 export const PhysioQuickQuiz: React.FC<PhysioQuickQuizProps> = ({ isOpen, onClose }) => {
   const [cards, setCards] = useState<PhysioQuizCard[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [category, setCategory] = useState<string>('All');
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
@@ -27,11 +29,23 @@ export const PhysioQuickQuiz: React.FC<PhysioQuickQuizProps> = ({ isOpen, onClos
 
   useEffect(() => {
     if (!isOpen || cards.length > 0) return;
+    let active = true;
     setLoading(true);
+    setLoadError(null);
     loadPhysioQuizCards()
-      .then((data) => setCards(data))
-      .finally(() => setLoading(false));
-  }, [isOpen, cards.length]);
+      .then((data) => {
+        if (active) setCards(data);
+      })
+      .catch(() => {
+        if (active) setLoadError('Could not load the offline quiz deck.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, cards.length, retryNonce]);
 
   const deck = useMemo(
     () => (category === 'All' ? cards : cards.filter((c) => c.category === category)),
@@ -132,10 +146,30 @@ export const PhysioQuickQuiz: React.FC<PhysioQuickQuizProps> = ({ isOpen, onClos
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          {loading || !currentCard ? (
+          {loading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-zinc-500">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Loading offline quiz deck...</span>
+            </div>
+          ) : loadError ? (
+            <div
+              role="alert"
+              className="py-10 px-4 text-center rounded-xl border border-red-200 bg-red-50 space-y-2.5 text-xs"
+            >
+              <AlertTriangle className="w-5 h-5 text-red-600 mx-auto" />
+              <p className="text-red-900 font-semibold">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
+          ) : !currentCard ? (
+            <div className="py-10 text-center text-xs text-zinc-500 italic">
+              No quiz cards available for this category.
             </div>
           ) : (
             <>

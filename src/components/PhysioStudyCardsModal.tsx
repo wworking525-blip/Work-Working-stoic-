@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Bookmark, Plus, Trash2, X } from 'lucide-react';
 import {
   CARD_COLOR_STYLES,
+  MAX_FIELD_LENGTH,
+  MAX_NOTES_LENGTH,
+  MAX_STUDY_CARDS,
   PhysioCardColor,
   PhysioStudyCard,
   addPhysioStudyCard,
@@ -46,9 +49,11 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
   const [notes, setNotes] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setStorageError(null);
     setCards(loadPhysioStudyCards());
     if (initialDraft) {
       setStructureName(initialDraft.structureName || '');
@@ -71,11 +76,12 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!structureName.trim()) return;
+    setStorageError(null);
     const tags = tagsInput
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
-    const updated = await addPhysioStudyCard(
+    const result = await addPhysioStudyCard(
       {
         structureId: initialDraft?.structureId || structureName.toLowerCase().replace(/\s+/g, '_'),
         structureName: structureName.trim(),
@@ -91,7 +97,11 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
       },
       syncToCloud
     );
-    setCards(updated);
+    setCards(result.cards);
+    if (!result.saved) {
+      setStorageError(result.error || 'Could not save study card to local storage.');
+      return;
+    }
     setStructureName('');
     setOrigin('');
     setInsertion('');
@@ -104,7 +114,12 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
   };
 
   const handleDelete = (id: string) => {
-    setCards(deletePhysioStudyCard(id));
+    setStorageError(null);
+    const result = deletePhysioStudyCard(id);
+    setCards(result.cards);
+    if (!result.saved) {
+      setStorageError(result.error || 'Could not delete study card from local storage.');
+    }
   };
 
   return (
@@ -120,7 +135,7 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
                 Physio Study Cards (CozyNotes Style)
               </h3>
               <p className="text-[11px] text-zinc-500">
-                Lightweight text &amp; tags only • {cards.length} saved locally
+                Lightweight text &amp; tags only • {cards.length}/{MAX_STUDY_CARDS} saved locally
               </p>
             </div>
           </div>
@@ -145,6 +160,24 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {storageError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-900"
+            >
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span className="flex-1">{storageError}</span>
+              <button
+                type="button"
+                onClick={() => setStorageError(null)}
+                className="text-red-500 hover:text-red-800 cursor-pointer"
+                aria-label="Dismiss storage error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {showForm && (
             <form
               onSubmit={handleSave}
@@ -154,6 +187,7 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
                 <input
                   type="text"
                   required
+                  maxLength={MAX_FIELD_LENGTH}
                   value={structureName}
                   onChange={(e) => setStructureName(e.target.value)}
                   placeholder="Structure name (e.g. Supraspinatus)"
@@ -214,6 +248,7 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
               />
               <textarea
                 rows={2}
+                maxLength={MAX_NOTES_LENGTH}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Clinical cues, palpation tip, or rehab progression..."

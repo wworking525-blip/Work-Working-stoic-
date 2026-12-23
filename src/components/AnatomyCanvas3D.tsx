@@ -235,6 +235,28 @@ function normalizeGeometryForBatch(
   return geo;
 }
 
+/**
+ * Reverses triangle winding on a cloned indexed geometry so mirrored GLB nodes
+ * with negative-determinant scale (e.g. Z-Anatomy left-side [-1, -1, -1]) keep
+ * gl_FrontFacing=true and outward PBR normals identical to their right-side pair.
+ */
+function flipGeometryWinding(
+  src: THREE.BufferGeometry & { boundsTree?: MeshBVH }
+): THREE.BufferGeometry & { boundsTree?: MeshBVH } {
+  const geo = src.clone() as THREE.BufferGeometry & { boundsTree?: MeshBVH };
+  const idx = geo.index;
+  if (idx) {
+    const arr = idx.array;
+    for (let i = 0; i < arr.length; i += 3) {
+      const tmp = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = tmp;
+    }
+    idx.needsUpdate = true;
+  }
+  return geo;
+}
+
 function extractBaseColor(
   mat: THREE.Material | THREE.Material[] | undefined,
   fallbackHex: number
@@ -688,7 +710,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         ? Math.min(width - 150, elbowX + 26)
         : Math.max(150, elbowX - 26);
 
-      const accent = LAYER_ACCENT_COLOR[rec.layer] || '#38bdf8';
+      const accent = '#dc2626';
 
       svg.style.opacity = '1';
       if (calloutLine1Ref.current) {
@@ -1519,7 +1541,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       scene.background = new THREE.Color(0x080d16);
       sceneRef.current = scene;
 
-      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+      const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 100);
       camera.position.set(0, 0.95, DEFAULT_CAMERA_DIST);
       cameraRef.current = camera;
 
@@ -1531,8 +1553,12 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           alpha: false,
           powerPreference: 'high-performance',
         });
-      } catch (err: any) {
-        setWebglError(err?.message || '3D WebGL context could not be initialized.');
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : '3D WebGL context could not be initialized.';
+        setWebglError(msg);
         sceneRef.current = null;
         cameraRef.current = null;
         return;
@@ -1541,15 +1567,16 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       renderer.setSize(width, height, false);
       renderer.setPixelRatio(getCappedPixelRatio());
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.3;
+      renderer.toneMappingExposure = 1.22;
       renderer.sortObjects = false;
       rendererRef.current = renderer;
 
       const controls = new OrbitControls(camera, canvas);
       controls.enableDamping = true;
       controls.dampingFactor = 0.06;
-      controls.maxDistance = 10;
-      controls.minDistance = 0.3;
+      controls.zoomSpeed = 0.9;
+      controls.maxDistance = 8;
+      controls.minDistance = 0.25;
       controls.target.copy(BODY_CENTER);
       controls.autoRotate = isRotatingRef.current;
       controls.autoRotateSpeed = 2.0;
@@ -1565,15 +1592,15 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       controls.addEventListener('change', handleControlsChange);
       controls.addEventListener('start', handleControlsStart);
 
-      // Lighting rig
-      scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.8));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+      // Balanced studio lighting rig (neutral fill keeps mirrored left/right muscles consistent)
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.55));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.05);
       keyLight.position.set(4, 6, 5);
       scene.add(keyLight);
-      const fillLight = new THREE.DirectionalLight(0x93c5fd, 1.15);
-      fillLight.position.set(-4, -1, -3);
+      const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.9);
+      fillLight.position.set(-3.5, 2.0, 3.0);
       scene.add(fillLight);
-      const rimLight = new THREE.DirectionalLight(0xffffff, 1.0);
+      const rimLight = new THREE.DirectionalLight(0xffffff, 0.95);
       rimLight.position.set(0, 4, -5);
       scene.add(rimLight);
 
@@ -1591,12 +1618,13 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       scene.add(masterGroup);
 
       // Single reusable highlight mesh for the tapped structure (1 draw call!)
+      // Rich anatomical red with low-glare emissive so it stays crisp over BatchedMesh layers
       const highlightMat = new THREE.MeshStandardMaterial({
-        color: 0x7dd3fc,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.95,
-        roughness: 0.32,
-        metalness: 0.08,
+        color: 0xdc2626,
+        emissive: 0x991b1b,
+        emissiveIntensity: 0.35,
+        roughness: 0.45,
+        metalness: 0.04,
         side: THREE.DoubleSide,
       });
       const highlightMesh = new THREE.Mesh(new THREE.BufferGeometry(), highlightMat);
@@ -1803,14 +1831,15 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       ): LayerBatchEntry | null => {
         if (items.length === 0) return null;
 
-        const geoMap = new Map<THREE.BufferGeometry, { geoId: number; geo: THREE.BufferGeometry & { boundsTree?: MeshBVH } }>();
+        const geoMap = new Map<string, { geoId: number; geo: THREE.BufferGeometry & { boundsTree?: MeshBVH } }>();
+        const normalizedBaseMap = new Map<THREE.BufferGeometry, THREE.BufferGeometry & { boundsTree?: MeshBVH }>();
         const prepared: {
           mesh: THREE.Mesh;
           id: string;
           color: THREE.Color;
           isSkin: boolean;
           isFascia: boolean;
-          geo: THREE.BufferGeometry & { boundsTree?: MeshBVH };
+          geoEntry: { geoId: number; geo: THREE.BufferGeometry & { boundsTree?: MeshBVH } };
           worldMatrix: THREE.Matrix4;
           localCenter: THREE.Vector3;
           baseWorldBox: THREE.Box3;
@@ -1824,19 +1853,29 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           const srcGeo = item.mesh.geometry;
           if (!srcGeo || !srcGeo.attributes.position) continue;
 
-          let entry = geoMap.get(srcGeo);
-          if (!entry) {
-            const norm = normalizeGeometryForBatch(srcGeo);
-            if (!norm.index || !norm.attributes.position) continue;
-            entry = { geoId: -1, geo: norm };
-            geoMap.set(srcGeo, entry);
-            ownedGeometriesRef.current.push(norm);
-            totalVerts += norm.attributes.position.count;
-            totalIndices += norm.index.count;
-          }
-
           item.mesh.updateWorldMatrix(true, false);
           const worldMatrix = item.mesh.matrixWorld.clone();
+          const isMirrored = worldMatrix.determinant() < 0;
+          const geoKey = `${srcGeo.uuid}:${isMirrored ? 'neg' : 'pos'}`;
+
+          let entry = geoMap.get(geoKey);
+          if (!entry) {
+            let baseNorm = normalizedBaseMap.get(srcGeo);
+            if (!baseNorm) {
+              baseNorm = normalizeGeometryForBatch(srcGeo);
+              if (!baseNorm.index || !baseNorm.attributes.position) continue;
+              normalizedBaseMap.set(srcGeo, baseNorm);
+              // Own only geometries actually added to geoMap (avoid leaking unused positive variant)
+            }
+            const variantGeo = isMirrored ? flipGeometryWinding(baseNorm) : baseNorm;
+            if (!variantGeo.index || !variantGeo.attributes.position) continue;
+            entry = { geoId: -1, geo: variantGeo };
+            geoMap.set(geoKey, entry);
+            ownedGeometriesRef.current.push(variantGeo);
+            totalVerts += variantGeo.attributes.position.count;
+            totalIndices += variantGeo.index.count;
+          }
+
           const localCenter = entry.geo.boundingBox
             ? entry.geo.boundingBox.getCenter(new THREE.Vector3())
             : new THREE.Vector3();
@@ -1850,14 +1889,25 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             color: item.color,
             isSkin: item.isSkin,
             isFascia: Boolean(item.isFascia),
-            geo: entry.geo,
+            geoEntry: entry,
             worldMatrix,
             localCenter,
             baseWorldBox,
           });
         }
 
-        if (prepared.length === 0 || totalVerts === 0 || totalIndices === 0) return null;
+        if (prepared.length === 0 || totalVerts === 0 || totalIndices === 0) {
+          const ownedSet = new Set(ownedGeometriesRef.current);
+          normalizedBaseMap.forEach((g) => {
+            if (!ownedSet.has(g)) g.dispose();
+          });
+          return null;
+        }
+
+        const ownedSet = new Set(ownedGeometriesRef.current);
+        normalizedBaseMap.forEach((g) => {
+          if (!ownedSet.has(g)) g.dispose();
+        });
 
         const material = customMaterial || createLayerMaterial(layerId);
         const batch = new THREE.BatchedMesh(prepared.length, totalVerts, totalIndices, material);
@@ -1875,7 +1925,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
 
         for (let i = 0; i < prepared.length; i++) {
           const p = prepared[i];
-          const geoEntry = geoMap.get(p.mesh.geometry);
+          const geoEntry = p.geoEntry;
           if (!geoEntry || geoEntry.geoId < 0) continue;
 
           const instId = batch.addInstance(geoEntry.geoId);
@@ -1919,7 +1969,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             layer: layerId,
             isSkinMesh: p.isSkin,
             isFasciaMesh: p.isFascia,
-            geometry: p.geo,
+            geometry: geoEntry.geo,
             batchMesh: batch,
             instanceId: instId,
             baseWorldMatrix: p.worldMatrix,
@@ -1940,7 +1990,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
 
           // Queue non-blocking BVH build (skip skin & fascia overlay meshes!)
           if (!p.isSkin && !p.isFascia) {
-            bvhQueueRef.current.push({ geometry: p.geo, sessionId });
+            bvhQueueRef.current.push({ geometry: geoEntry.geo, sessionId });
           }
         }
 
@@ -2575,26 +2625,26 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             ref={calloutRingRef}
             r="8"
             fill="none"
-            stroke="#38bdf8"
+            stroke="#dc2626"
             strokeWidth="1.5"
-            strokeOpacity="0.6"
+            strokeOpacity="0.65"
           />
           <line
             ref={calloutLine1Ref}
-            stroke="#38bdf8"
+            stroke="#dc2626"
             strokeWidth="1.75"
             strokeLinecap="round"
           />
           <line
             ref={calloutLine2Ref}
-            stroke="#38bdf8"
+            stroke="#dc2626"
             strokeWidth="1.75"
             strokeLinecap="round"
           />
           <circle
             ref={calloutDotRef}
             r="3.8"
-            fill="#38bdf8"
+            fill="#dc2626"
             stroke="#080d16"
             strokeWidth="1.5"
           />
@@ -2614,15 +2664,15 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             willChange: 'transform',
             transition: 'opacity 120ms ease',
           }}
-          className="z-30 flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-full bg-[#0f172a]/95 hover:bg-sky-600 text-white border border-sky-400/70 shadow-2xl text-[11px] font-bold whitespace-nowrap max-w-[200px] sm:max-w-[240px] cursor-pointer active:scale-95"
+          className="z-30 flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-full bg-[#0f172a]/95 hover:bg-red-700 text-white border border-red-600/80 shadow-2xl text-[11px] font-bold whitespace-nowrap max-w-[200px] sm:max-w-[240px] cursor-pointer active:scale-95"
           title="Tap name to open detailed clinical info"
         >
           <span
             ref={calloutBadgeDotRef}
-            className="w-2 h-2 rounded-full shrink-0 bg-sky-400"
+            className="w-2 h-2 rounded-full shrink-0 bg-red-600"
           />
           <span ref={calloutNameRef} className="truncate" />
-          <ChevronRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 text-red-300 shrink-0" />
         </button>
 
         {/* Pre-allocated Pooled Ambient Part Labels (updated via direct DOM refs, throttled) */}

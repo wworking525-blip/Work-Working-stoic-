@@ -120,6 +120,9 @@ export const AnatomyExplorer: React.FC = () => {
   const [structureLayerFilter, setStructureLayerFilter] = useState<'all' | AnatomicalLayerKey>('all');
   const [maleStructures, setMaleStructures] = useState<StructureIndexItem[]>([]);
   const [femaleStructures, setFemaleStructures] = useState<StructureIndexItem[]>([]);
+  const [maleIndexError, setMaleIndexError] = useState<string | null>(null);
+  const [femaleIndexError, setFemaleIndexError] = useState<string | null>(null);
+  const [indexRetryNonce, setIndexRetryNonce] = useState<number>(0);
 
   // Default strictly to Physiotherapy MSK & Neuromuscular layers
   const [activeLayers, setActiveLayers] = useState<Record<AnatomicalLayerKey, boolean>>({
@@ -137,14 +140,20 @@ export const AnatomyExplorer: React.FC = () => {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    setMaleIndexError(null);
+    setFemaleIndexError(null);
 
     safeFetchJson<Record<string, string[]>>('/data/systems.json', {
       timeoutMs: 12000,
       signal: controller.signal,
     })
       .then((res) => {
+        if (!active) return;
         const data = res.ok ? res.data : null;
-        if (!active || !data || typeof data !== 'object') return;
+        if (!data || typeof data !== 'object') {
+          setMaleIndexError(res.error || 'Could not load male structure index.');
+          return;
+        }
         const items: StructureIndexItem[] = [];
         for (const [sysKey, list] of Object.entries(data)) {
           const mapping = SYSTEMS_JSON_TO_LAYER[sysKey];
@@ -171,15 +180,21 @@ export const AnatomyExplorer: React.FC = () => {
         items.sort((a, b) => a.label.localeCompare(b.label));
         setMaleStructures(items);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setMaleIndexError('Could not load male structure index.');
+      });
 
     safeFetchJson<FemaleCatalogEntry[]>('/models/female/catalog.json', {
       timeoutMs: 12000,
       signal: controller.signal,
     })
       .then((res) => {
+        if (!active) return;
         const cat = res.ok && Array.isArray(res.data) ? res.data : null;
-        if (!active || !cat) return;
+        if (!cat) {
+          setFemaleIndexError(res.error || 'Could not load female structure catalog.');
+          return;
+        }
         const catMap = new Map(cat.map((c) => [c.key, c]));
         const items: StructureIndexItem[] = cat
           .filter((c) => c.sex !== 'male')
@@ -195,13 +210,15 @@ export const AnatomyExplorer: React.FC = () => {
           .sort((a, b) => a.label.localeCompare(b.label));
         setFemaleStructures(items);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setFemaleIndexError('Could not load female structure catalog.');
+      });
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, []);
+  }, [indexRetryNonce]);
 
   const filteredStructures = useMemo(() => {
     const source = bodySex === 'female' ? femaleStructures : maleStructures;
@@ -279,7 +296,7 @@ export const AnatomyExplorer: React.FC = () => {
     if (nextSex === 'female') {
       setActiveLayers({
         skin: true,
-        muscles: false,
+        muscles: true,
         skeleton: true,
         organs: true,
         nervous: true,
@@ -678,7 +695,19 @@ export const AnatomyExplorer: React.FC = () => {
               </div>
 
               <div className="max-h-36 overflow-y-auto border border-zinc-200 rounded-lg divide-y divide-zinc-100 bg-zinc-50/60">
-                {filteredStructures.length > 0 ? (
+                {(bodySex === 'female' ? femaleIndexError : maleIndexError) &&
+                (bodySex === 'female' ? femaleStructures : maleStructures).length === 0 ? (
+                  <div className="p-2.5 text-[11px] text-red-800 bg-red-50 text-center space-y-1.5">
+                    <div>{bodySex === 'female' ? femaleIndexError : maleIndexError}</div>
+                    <button
+                      type="button"
+                      onClick={() => setIndexRetryNonce((n) => n + 1)}
+                      className="px-2 py-0.5 rounded bg-black text-white text-[10px] font-semibold cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : filteredStructures.length > 0 ? (
                   filteredStructures.map((item) => {
                     const isPicked =
                       selectedPart &&

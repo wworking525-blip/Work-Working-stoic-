@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, Search, X, Zap } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCcw, Search, X, Zap } from 'lucide-react';
 import { NeuroRootEntry, loadNeuroRoots } from '../utils/physioDataLoader';
 
 interface NeuroRootDrawerProps {
@@ -15,16 +15,30 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
 }) => {
   const [roots, setRoots] = useState<NeuroRootEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [query, setQuery] = useState('');
   const [regionTab, setRegionTab] = useState<'all' | 'upper' | 'lower'>('all');
 
   useEffect(() => {
     if (!isOpen || roots.length > 0) return;
+    let active = true;
     setLoading(true);
+    setLoadError(null);
     loadNeuroRoots()
-      .then((data) => setRoots(data))
-      .finally(() => setLoading(false));
-  }, [isOpen, roots.length]);
+      .then((data) => {
+        if (active) setRoots(data);
+      })
+      .catch(() => {
+        if (active) setLoadError('Could not load C2–S4 spinal root data.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, roots.length, retryNonce]);
 
   if (!isOpen) return null;
 
@@ -110,6 +124,26 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-zinc-500">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Loading C2–S4 reference...</span>
+            </div>
+          ) : loadError ? (
+            <div
+              role="alert"
+              className="py-10 px-4 text-center rounded-xl border border-red-200 bg-red-50 space-y-2.5 text-xs"
+            >
+              <AlertTriangle className="w-5 h-5 text-red-600 mx-auto" />
+              <p className="text-red-900 font-semibold">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-10 text-center text-xs text-zinc-500 italic">
+              No spinal roots match your filter.
             </div>
           ) : (
             filtered.map((item) => {
