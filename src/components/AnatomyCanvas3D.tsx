@@ -82,6 +82,9 @@ export interface AnatomyCanvas3DProps {
   onStatusUpdate?: (status: string) => void;
   isolatedPartId?: string | null;
   onIsolatePart?: (partId: string | null) => void;
+  /** When true, dims all surrounding layers to 15% opacity while keeping selected structure opaque */
+  fadeOthers?: boolean;
+  onToggleFadeOthers?: (fade: boolean) => void;
   showPartLabels?: boolean;
   onTogglePartLabels?: (show: boolean) => void;
   /** Initial / fallback opacity for superficial muscle layer (0.05..1) */
@@ -94,10 +97,20 @@ export interface AnatomyCanvas3DProps {
   regionFilter?: PhysioRegionId;
 }
 
+export type ExplodeTier =
+  | 'skin'
+  | 'fascia'
+  | 'superficial_muscle'
+  | 'deep_muscle'
+  | 'viscera'
+  | 'joints'
+  | 'skeleton';
+
 interface StructureRecord {
   id: string; // raw mesh name / originalName
   cleanName: string;
   layer: AnatomicalLayerKey;
+  explodeTier: ExplodeTier;
   isSkinMesh: boolean;
   isFasciaMesh?: boolean;
   geometry: THREE.BufferGeometry & { boundsTree?: MeshBVH };
@@ -150,6 +163,7 @@ const LAYER_CONFIGS: {
 const BODY_CENTER = new THREE.Vector3(0, 0.95, 0);
 const DEFAULT_CAMERA_DIST = 2.45;
 const MAX_DPR = 2;
+const FADE_OTHERS_OPACITY = 0.15;
 const LABEL_POOL_SIZE_DESKTOP = 18;
 const LABEL_POOL_SIZE_MOBILE = 10;
 const CALLOUT_THROTTLE_MS_MOBILE = 33;
@@ -157,6 +171,46 @@ const CALLOUT_THROTTLE_MS_DESKTOP = 16;
 const LABEL_THROTTLE_MS_MOBILE = 120;
 const LABEL_THROTTLE_MS_DESKTOP = 80;
 const BVH_TIME_BUDGET_MS = 5;
+
+const STAGED_EXPLODE_TIERS: Record<
+  ExplodeTier,
+  { start: number; end: number; maxDist: number }
+> = {
+  skin: { start: 0.0, end: 0.45, maxDist: 0.72 },
+  fascia: { start: 0.0, end: 0.52, maxDist: 0.56 },
+  superficial_muscle: { start: 0.1, end: 0.68, maxDist: 0.46 },
+  deep_muscle: { start: 0.28, end: 0.84, maxDist: 0.28 },
+  viscera: { start: 0.36, end: 0.9, maxDist: 0.2 },
+  joints: { start: 0.48, end: 0.95, maxDist: 0.12 },
+  skeleton: { start: 0.62, end: 1.0, maxDist: 0.07 },
+};
+
+const DEEP_MUSCLE_PATTERN =
+  /deep|profund|intermedius|minimus|brevis|rotator|supraspinatus|infraspinatus|subscapularis|teres|multifidus|rotatores|interspinal|intertransvers|semispinalis|longissimus|iliocostalis|spinalis|scalene|longus colli|longus capitis|suboccipit|transversus|internal oblique|quadratus lumborum|iliopsoas|psoas|iliacus|piriformis|obturator|gemell|quadratus femoris|pectineus|brachialis|supinator|pronator|anconeus|popliteus|soleus|tibialis posterior|flexor digitorum longus|flexor hallucis longus|interosse|lumbrical|intercostal|diaphragm|pelvic floor|levator ani|coccygeus|bursa|ligament|capsule|cartilage/i;
+
+function classifyExplodeTier(
+  layer: AnatomicalLayerKey,
+  rawName: string,
+  isSkinMesh: boolean,
+  isFasciaMesh: boolean
+): ExplodeTier {
+  if (isSkinMesh) return 'skin';
+  if (isFasciaMesh) return 'fascia';
+  if (layer === 'muscles') {
+    return DEEP_MUSCLE_PATTERN.test(rawName) ? 'deep_muscle' : 'superficial_muscle';
+  }
+  if (layer === 'skeleton') return 'skeleton';
+  if (layer === 'joints') return 'joints';
+  return 'viscera';
+}
+
+function getStagedExplodeDistance(tier: ExplodeTier, progress: number): number {
+  const cfg = STAGED_EXPLODE_TIERS[tier];
+  if (progress <= cfg.start) return 0;
+  const raw = Math.min(1, (progress - cfg.start) / (cfg.end - cfg.start));
+  const eased = raw * raw * (3 - 2 * raw); // smoothstep
+  return eased * cfg.maxDist;
+}
 
 const LAYER_ACCENT_COLOR: Record<AnatomicalLayerKey, string> = {
   skin: '#38bdf8',
@@ -339,6 +393,8 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       onStatusUpdate,
       isolatedPartId,
       onIsolatePart,
+      fadeOthers = false,
+      onToggleFadeOthers,
       showPartLabels: propShowPartLabels,
       onTogglePartLabels,
       superficialOpacity: propSuperficialOpacity = 1,
@@ -358,6 +414,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     const calloutDotRef = useRef<SVGCircleElement>(null);
     const calloutRingRef = useRef<SVGCircleElement>(null);
     const calloutBtnRef = useRef<HTMLButtonElement>(null);
+    const calloutGroupRef = useRef<HTMLDivElement>(null);
+    const calloutFadeBtnRef = useRef<HTMLButtonElement>(null);
+    const calloutIsolateBtnRef = useRef<HTMLButtonElement>(null);
     const calloutBadgeDotRef = useRef<HTMLSpanElement>(null);
     const calloutNameRef = useRef<HTMLSpanElement>(null);
 
@@ -445,6 +504,12 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     onOpenPartDetailsRef.current = onOpenPartDetails;
     const onIsolatePartRef = useRef(onIsolatePart);
     onIsolatePartRef.current = onIsolatePart;
+    const fadeOthersRef = useRef<boolean>(fadeOthers);
+    fadeOthersRef.current = fadeOthers;
+    const onToggleFadeOthersRef = useRef(onToggleFadeOthers);
+    onToggleFadeOthersRef.current = onToggleFadeOthers;
+    const isolatedPartIdRef = useRef<string | null | undefined>(isolatedPartId);
+    isolatedPartIdRef.current = isolatedPartId;
     const onStatusUpdateRef = useRef(onStatusUpdate);
     onStatusUpdateRef.current = onStatusUpdate;
     const activeLayersRef = useRef(activeLayers);
@@ -655,9 +720,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     // Direct-DOM Callout Line updater (zero React setState!)
     const hideCalloutDom = useCallback(() => {
       if (calloutSvgRef.current) calloutSvgRef.current.style.opacity = '0';
-      if (calloutBtnRef.current) {
-        calloutBtnRef.current.style.opacity = '0';
-        calloutBtnRef.current.style.pointerEvents = 'none';
+      if (calloutGroupRef.current) {
+        calloutGroupRef.current.style.opacity = '0';
+        calloutGroupRef.current.style.pointerEvents = 'none';
       }
     }, []);
 
@@ -667,9 +732,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       const container = containerRef.current;
       const camera = cameraRef.current;
       const svg = calloutSvgRef.current;
-      const btn = calloutBtnRef.current;
+      const group = calloutGroupRef.current;
 
-      if (!rec || !partObj || !rec.visible || !container || !camera || !svg || !btn) {
+      if (!rec || !partObj || !rec.visible || !container || !camera || !svg || !group) {
         hideCalloutDom();
         return;
       }
@@ -703,12 +768,12 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
 
       const isRightSide = ax < width * 0.55;
       const dx = isMobileRef.current ? 46 : 74;
-      const dy = ay > height * 0.32 ? -42 : 42;
+      const dy = ay > height * 0.34 ? -44 : 44;
       const elbowX = Math.max(24, Math.min(width - 24, ax + (isRightSide ? dx * 0.65 : -dx * 0.65)));
-      const elbowY = Math.max(58, Math.min(height - 56, ay + dy));
+      const elbowY = Math.max(70, Math.min(height - 78, ay + dy));
       const endX = isRightSide
-        ? Math.min(width - 150, elbowX + 26)
-        : Math.max(150, elbowX - 26);
+        ? Math.min(width - 170, elbowX + 26)
+        : Math.max(170, elbowX - 26);
 
       const accent = '#dc2626';
 
@@ -745,10 +810,11 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         calloutNameRef.current.textContent = partObj.name;
       }
 
-      btn.style.opacity = '1';
-      btn.style.pointerEvents = 'auto';
+      group.style.opacity = '1';
+      group.style.pointerEvents = 'auto';
+      group.style.alignItems = isRightSide ? 'flex-start' : 'flex-end';
       const anchorShiftX = isRightSide ? '0%' : '-100%';
-      btn.style.transform = `translate3d(${endX.toFixed(1)}px, ${elbowY.toFixed(1)}px, 0) translate(${anchorShiftX}, -50%)`;
+      group.style.transform = `translate3d(${endX.toFixed(1)}px, ${elbowY.toFixed(1)}px, 0) translate(${anchorShiftX}, -22%)`;
     }, [hideCalloutDom]);
 
     // Direct-DOM pooled ambient labels updater (throttled, zero React setState!)
@@ -925,15 +991,20 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             rec.worldBox.copy(rec.baseWorldBox);
             rec.worldCenter.copy(rec.localCenter).applyMatrix4(rec.baseWorldMatrix);
           } else {
-            const layerMul = rec.layer === 'muscles' ? 1.5 : rec.layer === 'organs' ? 1.0 : 0.55;
-            const dist = progress * 0.42 * layerMul;
-            const ox = rec.radialDir.x * dist;
-            const oy = rec.radialDir.y * dist;
-            const oz = rec.radialDir.z * dist;
-            _tmpTransMat.makeTranslation(ox, oy, oz);
-            rec.currentWorldMatrix.multiplyMatrices(_tmpTransMat, rec.baseWorldMatrix);
-            rec.worldBox.copy(rec.baseWorldBox).translate(_tmpVecC.set(ox, oy, oz));
-            rec.worldCenter.copy(rec.localCenter).applyMatrix4(rec.currentWorldMatrix);
+            const dist = getStagedExplodeDistance(rec.explodeTier, progress);
+            if (dist <= 0.0001) {
+              rec.currentWorldMatrix.copy(rec.baseWorldMatrix);
+              rec.worldBox.copy(rec.baseWorldBox);
+              rec.worldCenter.copy(rec.localCenter).applyMatrix4(rec.baseWorldMatrix);
+            } else {
+              const ox = rec.radialDir.x * dist;
+              const oy = rec.radialDir.y * dist;
+              const oz = rec.radialDir.z * dist;
+              _tmpTransMat.makeTranslation(ox, oy, oz);
+              rec.currentWorldMatrix.multiplyMatrices(_tmpTransMat, rec.baseWorldMatrix);
+              rec.worldBox.copy(rec.baseWorldBox).translate(_tmpVecC.set(ox, oy, oz));
+              rec.worldCenter.copy(rec.localCenter).applyMatrix4(rec.currentWorldMatrix);
+            }
           }
 
           if (rec.isInstancedJoint) {
@@ -978,7 +1049,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
       const hasRegion = region !== 'all';
       const isolatedRec = isolatedRecordRef.current;
       const selectedRec = selectedRecordRef.current;
-      const hasFocus = Boolean(selectedRec && !isolatedRec && mode === 'realistic');
+      const fadeSurrounding = Boolean(
+        selectedRec && !isolatedRec && fadeOthersRef.current && mode === 'realistic'
+      );
 
       layerBatchesRef.current.forEach((entry, layerId) => {
         const isSkin = layerId === 'skin';
@@ -1030,27 +1103,27 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           mat.emissive.setHex(0x000000);
           mat.emissiveIntensity = 0;
           const fadedMuscle = isMuscle && muscleOp < 0.99;
-          mat.transparent = isSkin || fadedMuscle || hasFocus;
-          mat.opacity = isSkin ? 0.22 : hasFocus ? 0.24 : fadedMuscle ? muscleOp : 1.0;
+          mat.transparent = isSkin || fadedMuscle || fadeSurrounding;
+          mat.opacity = isSkin ? 0.22 : fadeSurrounding ? FADE_OTHERS_OPACITY : fadedMuscle ? muscleOp : 1.0;
           mat.depthWrite = !mat.transparent;
           if (entry.batch) entry.batch.renderOrder = isSkin ? 5 : 1;
         } else {
-          // Realistic PBR mode
+          // Realistic PBR mode (zero extra draw calls for Fade Others!)
           mat.wireframe = false;
           mat.color.setHex(0xffffff);
           const fadedMuscle = isMuscle && muscleOp < 0.99;
           if (isSkin) {
             mat.side = THREE.FrontSide;
             mat.transparent = true;
-            mat.opacity = hasFocus ? 0.12 : 0.24;
+            mat.opacity = fadeSurrounding ? FADE_OTHERS_OPACITY : 0.24;
             mat.depthWrite = false;
             mat.emissive.setHex(0xd98c6a);
             mat.emissiveIntensity = 0.14;
             if (entry.batch) entry.batch.renderOrder = 5;
-          } else if (hasFocus) {
+          } else if (fadeSurrounding) {
             mat.side = THREE.FrontSide;
             mat.transparent = true;
-            mat.opacity = fadedMuscle ? Math.min(0.24, muscleOp) : 0.24;
+            mat.opacity = fadedMuscle ? Math.min(FADE_OTHERS_OPACITY, muscleOp) : FADE_OTHERS_OPACITY;
             mat.depthWrite = false;
             mat.emissive.setHex(0x000000);
             mat.emissiveIntensity = 0;
@@ -1162,7 +1235,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           fasciaEntry.batch.renderOrder = 4;
         } else {
           fMat.wireframe = false;
-          fMat.opacity = hasFocus ? 0.12 : 0.22;
+          fMat.opacity = fadeSurrounding ? FADE_OTHERS_OPACITY : 0.22;
           fMat.depthWrite = false;
           fMat.emissive.setHex(0x38bdf8);
           fMat.emissiveIntensity = 0.08;
@@ -1176,6 +1249,22 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         }
       }
 
+      // Update active state on direct-DOM callout Fade/Isolate pills (zero React re-renders)
+      if (calloutFadeBtnRef.current) {
+        const isFadeActive = Boolean(fadeOthersRef.current && selectedRec && !isolatedRec);
+        calloutFadeBtnRef.current.dataset.active = isFadeActive ? 'true' : 'false';
+        calloutFadeBtnRef.current.style.backgroundColor = isFadeActive ? '#dc2626' : 'rgba(15, 23, 42, 0.92)';
+        calloutFadeBtnRef.current.style.borderColor = isFadeActive ? '#ef4444' : 'rgba(148, 163, 184, 0.4)';
+        calloutFadeBtnRef.current.textContent = isFadeActive ? 'Unfade' : 'Fade';
+      }
+      if (calloutIsolateBtnRef.current) {
+        const isIsoActive = Boolean(isolatedRec);
+        calloutIsolateBtnRef.current.dataset.active = isIsoActive ? 'true' : 'false';
+        calloutIsolateBtnRef.current.style.backgroundColor = isIsoActive ? '#dc2626' : 'rgba(15, 23, 42, 0.92)';
+        calloutIsolateBtnRef.current.style.borderColor = isIsoActive ? '#ef4444' : 'rgba(148, 163, 184, 0.4)';
+        calloutIsolateBtnRef.current.textContent = isIsoActive ? 'Show All' : 'Isolate';
+      }
+
       requestFrames(30);
     }, [requestFrames]);
 
@@ -1185,9 +1274,11 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
         const entry = layerBatchesRef.current.get('muscles');
         if (entry && renderModeRef.current !== 'xray') {
           const mat = entry.material;
-          const hasFocus = Boolean(selectedRecordRef.current && !isolatedRecordRef.current && renderModeRef.current === 'realistic');
-          const eff = hasFocus ? Math.min(0.24, opacity) : opacity;
-          mat.transparent = eff < 0.99 || hasFocus;
+          const fadeSurrounding = Boolean(
+            selectedRecordRef.current && !isolatedRecordRef.current && fadeOthersRef.current && renderModeRef.current === 'realistic'
+          );
+          const eff = fadeSurrounding ? Math.min(FADE_OTHERS_OPACITY, opacity) : opacity;
+          mat.transparent = eff < 0.99 || fadeSurrounding;
           mat.opacity = eff;
           mat.depthWrite = !mat.transparent || opacity >= 0.95;
           mat.side = mat.transparent ? THREE.FrontSide : THREE.DoubleSide;
@@ -1947,14 +2038,16 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           }
           radialDir.normalize();
 
+          const explodeTier = classifyExplodeTier(layerId, p.id, p.isSkin, p.isFascia);
           const currentWorldMatrix = p.worldMatrix.clone();
           const worldBox = p.baseWorldBox.clone();
           if (exploded > 0.001) {
-            const layerMul = layerId === 'muscles' ? 1.5 : layerId === 'organs' ? 1.0 : 0.55;
-            const d = exploded * 0.42 * layerMul;
-            _tmpMatA.makeTranslation(radialDir.x * d, radialDir.y * d, radialDir.z * d);
-            currentWorldMatrix.multiplyMatrices(_tmpMatA, p.worldMatrix);
-            worldBox.translate(_tmpVecB.set(radialDir.x * d, radialDir.y * d, radialDir.z * d));
+            const d = getStagedExplodeDistance(explodeTier, exploded);
+            if (d > 0.0001) {
+              _tmpMatA.makeTranslation(radialDir.x * d, radialDir.y * d, radialDir.z * d);
+              currentWorldMatrix.multiplyMatrices(_tmpMatA, p.worldMatrix);
+              worldBox.translate(_tmpVecB.set(radialDir.x * d, radialDir.y * d, radialDir.z * d));
+            }
           }
 
           batch.setMatrixAt(instId, currentWorldMatrix);
@@ -1967,6 +2060,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             id: p.id,
             cleanName: cleanMeshName(p.id),
             layer: layerId,
+            explodeTier,
             isSkinMesh: p.isSkin,
             isFasciaMesh: p.isFascia,
             geometry: geoEntry.geo,
@@ -2154,6 +2248,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
                     id: entry.key,
                     cleanName: cleanMeshName(entry.key),
                     layer: 'joints',
+                    explodeTier: 'joints',
                     isSkinMesh: false,
                     geometry: jointGeom,
                     instanceId: idx,
@@ -2387,6 +2482,7 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
     }, [
       activeLayers,
       isolatedPartId,
+      fadeOthers,
       renderMode,
       peelSuperficial,
       showFascia,
@@ -2650,11 +2746,9 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
           />
         </svg>
 
-        {/* Tappable Muscle Name Pill at end of Callout Line -> opens Detailed Info Box separately! */}
-        <button
-          ref={calloutBtnRef}
-          type="button"
-          onClick={handleCalloutNameClick}
+        {/* Tappable Muscle Name Pill + Fade/Isolate Controls at end of Callout Line */}
+        <div
+          ref={calloutGroupRef}
           style={{
             opacity: 0,
             pointerEvents: 'none',
@@ -2664,16 +2758,62 @@ const AnatomyCanvas3DImpl = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3DPro
             willChange: 'transform',
             transition: 'opacity 120ms ease',
           }}
-          className="z-30 flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-full bg-[#0f172a]/95 hover:bg-red-700 text-white border border-red-600/80 shadow-2xl text-[11px] font-bold whitespace-nowrap max-w-[200px] sm:max-w-[240px] cursor-pointer active:scale-95"
-          title="Tap name to open detailed clinical info"
+          className="z-30 flex flex-col gap-1"
         >
-          <span
-            ref={calloutBadgeDotRef}
-            className="w-2 h-2 rounded-full shrink-0 bg-red-600"
-          />
-          <span ref={calloutNameRef} className="truncate" />
-          <ChevronRight className="w-3.5 h-3.5 text-red-300 shrink-0" />
-        </button>
+          <button
+            ref={calloutBtnRef}
+            type="button"
+            onClick={handleCalloutNameClick}
+            className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-full bg-[#0f172a]/95 hover:bg-red-700 text-white border border-red-600/80 shadow-2xl text-[11px] font-bold whitespace-nowrap max-w-[200px] sm:max-w-[240px] cursor-pointer active:scale-95"
+            title="Tap name to open detailed clinical info"
+          >
+            <span
+              ref={calloutBadgeDotRef}
+              className="w-2 h-2 rounded-full shrink-0 bg-red-600"
+            />
+            <span ref={calloutNameRef} className="truncate" />
+            <ChevronRight className="w-3.5 h-3.5 text-red-300 shrink-0" />
+          </button>
+
+          <div className="flex items-center gap-1">
+            <button
+              ref={calloutFadeBtnRef}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFadeOthersRef.current?.(!fadeOthersRef.current);
+              }}
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.92)',
+                borderColor: 'rgba(148, 163, 184, 0.4)',
+              }}
+              className="px-2 py-0.5 rounded-full border text-[10px] font-semibold text-white shadow-lg cursor-pointer hover:border-red-400 active:scale-95"
+              title="Fade surrounding layers to 15% opacity"
+            >
+              Fade
+            </button>
+            <button
+              ref={calloutIsolateBtnRef}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isolatedRecordRef.current) {
+                  showAllStructures();
+                } else {
+                  isolateCurrentPart();
+                }
+              }}
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.92)',
+                borderColor: 'rgba(148, 163, 184, 0.4)',
+              }}
+              className="px-2 py-0.5 rounded-full border text-[10px] font-semibold text-white shadow-lg cursor-pointer hover:border-red-400 active:scale-95"
+              title="Isolate selected structure [Shift+H]"
+            >
+              Isolate
+            </button>
+          </div>
+        </div>
 
         {/* Pre-allocated Pooled Ambient Part Labels (updated via direct DOM refs, throttled) */}
         <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">

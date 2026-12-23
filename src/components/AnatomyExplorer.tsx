@@ -91,6 +91,7 @@ const LAYER_LABELS: Record<AnatomicalLayerKey, string> = {
 export const AnatomyExplorer: React.FC = () => {
   const canvasRef = useRef<AnatomyCanvas3DHandle | null>(null);
   const explodeValueRef = useRef<HTMLSpanElement | null>(null);
+  const explodeStageRef = useRef<HTMLDivElement | null>(null);
   const explodeInputRef = useRef<HTMLInputElement | null>(null);
   const opacityValueRef = useRef<HTMLSpanElement | null>(null);
   const opacityInputRef = useRef<HTMLInputElement | null>(null);
@@ -102,6 +103,7 @@ export const AnatomyExplorer: React.FC = () => {
   const [inspectedPart, setInspectedPart] = useState<AnatomyPartDef | null>(null);
 
   const [isolatedPartId, setIsolatedPartId] = useState<string | null>(null);
+  const [fadeOthers, setFadeOthers] = useState<boolean>(false);
   const [peelSuperficial, setPeelSuperficial] = useState<boolean>(false);
   const [showFascia, setShowFascia] = useState<boolean>(false);
   const [physioSystemFilter, setPhysioSystemFilter] = useState<PhysioSystemFilter>('all');
@@ -241,7 +243,15 @@ export const AnatomyExplorer: React.FC = () => {
   // Stable callbacks so memoized AnatomyCanvas3D doesn't re-render unnecessarily
   const handleSelectPart = useCallback((part: AnatomyPartDef | null) => {
     setSelectedPart(part);
-    if (!part) setInspectedPart(null);
+    if (!part) {
+      setInspectedPart(null);
+      setFadeOthers(false);
+    }
+  }, []);
+
+  const handleToggleFadeOthers = useCallback((next: boolean) => {
+    setIsolatedPartId(null);
+    setFadeOthers(next);
   }, []);
 
   const handleOpenPartDetails = useCallback((part: AnatomyPartDef) => {
@@ -258,13 +268,28 @@ export const AnatomyExplorer: React.FC = () => {
     canvasRef.current?.focusStructure(item.id, item.layer);
   };
 
-  // Zero-rerender imperative slider handlers
-  const handleExplodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
+  const getExplodeStageLabel = (val: number): string => {
+    if (val <= 0.01) return 'Assembled';
+    if (val < 0.28) return 'Stage 1 · Fascia & Superficial';
+    if (val < 0.48) return 'Stage 2 · Deep Muscles';
+    if (val < 0.62) return 'Stage 3 · Viscera & Joints';
+    return 'Stage 4 · Full Skeletal Core';
+  };
+
+  const applyExplodeValue = (val: number) => {
+    if (explodeInputRef.current) explodeInputRef.current.value = String(val);
     if (explodeValueRef.current) {
       explodeValueRef.current.textContent = `${Math.round(val * 100)}%`;
     }
+    if (explodeStageRef.current) {
+      explodeStageRef.current.textContent = getExplodeStageLabel(val);
+    }
     canvasRef.current?.setExplodedProgress(val);
+  };
+
+  // Zero-rerender imperative slider handlers
+  const handleExplodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    applyExplodeValue(parseFloat(e.target.value));
   };
 
   const handleOpacityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -276,11 +301,9 @@ export const AnatomyExplorer: React.FC = () => {
   };
 
   const resetImperativeSliders = () => {
-    if (explodeInputRef.current) explodeInputRef.current.value = '0';
-    if (explodeValueRef.current) explodeValueRef.current.textContent = '0%';
+    applyExplodeValue(0);
     if (opacityInputRef.current) opacityInputRef.current.value = '1';
     if (opacityValueRef.current) opacityValueRef.current.textContent = '100%';
-    canvasRef.current?.setExplodedProgress(0);
     canvasRef.current?.setSuperficialOpacity(1);
   };
 
@@ -290,6 +313,7 @@ export const AnatomyExplorer: React.FC = () => {
     setSelectedPart(null);
     setInspectedPart(null);
     setIsolatedPartId(null);
+    setFadeOthers(false);
     setPeelSuperficial(false);
     setShowFascia(false);
     resetImperativeSliders();
@@ -351,6 +375,7 @@ export const AnatomyExplorer: React.FC = () => {
       joints: true,
     });
     setIsolatedPartId(null);
+    setFadeOthers(false);
     resetImperativeSliders();
     canvasRef.current?.unhideAll();
     canvasRef.current?.resetView();
@@ -570,6 +595,8 @@ export const AnatomyExplorer: React.FC = () => {
             onStatusUpdate={handleStatusUpdate}
             isolatedPartId={isolatedPartId}
             onIsolatePart={setIsolatedPartId}
+            fadeOthers={fadeOthers}
+            onToggleFadeOthers={handleToggleFadeOthers}
             showPartLabels={showPartLabels}
             onTogglePartLabels={setShowPartLabels}
             peelSuperficial={peelSuperficial}
@@ -607,10 +634,23 @@ export const AnatomyExplorer: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleToggleFadeOthers(!fadeOthers)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                    fadeOthers && !isolatedPartId
+                      ? 'bg-red-600 text-white'
+                      : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800'
+                  }`}
+                  title="Dim surrounding layers to 15% opacity"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>{fadeOthers && !isolatedPartId ? 'Unfade' : 'Fade Others'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => (isolatedPartId ? handleShowAllStructures() : handleIsolateSelected())}
                   className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
                     isolatedPartId
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-red-600 text-white'
                       : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-800'
                   }`}
                 >
@@ -845,9 +885,9 @@ export const AnatomyExplorer: React.FC = () => {
 
             {/* Sliders & Display Mode (Imperative Zero-Rerender Sliders!) */}
             <div className="space-y-3 border-t border-zinc-100 pt-3">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700">
-                  <span>Exploded View:</span>
+                  <span>Staged Explode:</span>
                   <span
                     ref={explodeValueRef}
                     className="font-mono bg-zinc-100 px-1.5 py-0.5 rounded border border-zinc-200"
@@ -865,6 +905,31 @@ export const AnatomyExplorer: React.FC = () => {
                   onChange={handleExplodeChange}
                   className="w-full accent-black cursor-pointer h-1.5 bg-zinc-200 rounded-lg"
                 />
+                <div
+                  ref={explodeStageRef}
+                  className="text-[10px] font-mono text-zinc-500"
+                >
+                  Assembled
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold">
+                  {(
+                    [
+                      [0, '0%'],
+                      [0.3, '30%'],
+                      [0.6, '60%'],
+                      [1, '100%'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => applyExplodeValue(val)}
+                      className="py-0.5 rounded border border-zinc-200 bg-zinc-50 hover:bg-zinc-200/70 text-zinc-700 cursor-pointer"
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -1011,6 +1076,38 @@ export const AnatomyExplorer: React.FC = () => {
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+
+            <div className="px-4 py-2 border-b border-zinc-200 bg-white flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleFadeOthers(!fadeOthers)}
+                className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                  fadeOthers && !isolatedPartId
+                    ? 'bg-red-600 text-white border-red-600'
+                    : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
+                }`}
+                title="Dim surrounding layers to 15% opacity"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{fadeOthers && !isolatedPartId ? 'Unfade Others' : 'Fade Others'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isolatedPartId) handleShowAllStructures();
+                  else handleIsolateSelected();
+                }}
+                className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                  isolatedPartId
+                    ? 'bg-red-600 text-white border-red-600'
+                    : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
+                }`}
+                title="Isolate selected structure"
+              >
+                <Layers2 className="w-3.5 h-3.5" />
+                <span>{isolatedPartId ? 'Show All' : 'Isolate'}</span>
+              </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4">
