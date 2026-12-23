@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnatomyPartDef } from '../utils/anatomyData';
 import { safeFetchJson } from '../utils/safeFetch';
 import {
@@ -41,9 +41,17 @@ import {
 } from '../utils/physioFilter';
 import { PhysioStructureEntry } from '../utils/physioDataLoader';
 import { PhysioInfoPanel } from './PhysioInfoPanel';
-import { NeuroRootDrawer } from './NeuroRootDrawer';
-import { PhysioCardDraft, PhysioStudyCardsModal } from './PhysioStudyCardsModal';
-import { PhysioQuickQuiz } from './PhysioQuickQuiz';
+import type { PhysioCardDraft } from './PhysioStudyCardsModal';
+
+const NeuroRootDrawer = lazy(() =>
+  import('./NeuroRootDrawer').then((m) => ({ default: m.NeuroRootDrawer }))
+);
+const PhysioStudyCardsModal = lazy(() =>
+  import('./PhysioStudyCardsModal').then((m) => ({ default: m.PhysioStudyCardsModal }))
+);
+const PhysioQuickQuiz = lazy(() =>
+  import('./PhysioQuickQuiz').then((m) => ({ default: m.PhysioQuickQuiz }))
+);
 
 function renderPhysioSystemIcon(id: PhysioSystemFilter) {
   switch (id) {
@@ -1122,20 +1130,32 @@ export const AnatomyExplorer: React.FC = () => {
       )}
 
       {/* Lazy-Loaded Physiotherapy Drawers & Modals */}
-      <NeuroRootDrawer
-        isOpen={neuroDrawerOpen}
-        onClose={() => setNeuroDrawerOpen(false)}
-        highlightRoots={highlightRoots}
-      />
+      {neuroDrawerOpen && (
+        <Suspense fallback={null}>
+          <NeuroRootDrawer
+            isOpen={neuroDrawerOpen}
+            onClose={() => setNeuroDrawerOpen(false)}
+            highlightRoots={highlightRoots}
+          />
+        </Suspense>
+      )}
 
-      <PhysioStudyCardsModal
-        isOpen={studyCardsOpen}
-        onClose={() => setStudyCardsOpen(false)}
-        initialDraft={cardDraft}
-        syncToCloud={false}
-      />
+      {studyCardsOpen && (
+        <Suspense fallback={null}>
+          <PhysioStudyCardsModal
+            isOpen={studyCardsOpen}
+            onClose={() => setStudyCardsOpen(false)}
+            initialDraft={cardDraft}
+            syncToCloud={false}
+          />
+        </Suspense>
+      )}
 
-      <PhysioQuickQuiz isOpen={quickQuizOpen} onClose={() => setQuickQuizOpen(false)} />
+      {quickQuizOpen && (
+        <Suspense fallback={null}>
+          <PhysioQuickQuiz isOpen={quickQuizOpen} onClose={() => setQuickQuizOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

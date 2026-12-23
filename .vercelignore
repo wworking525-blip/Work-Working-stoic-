@@ -1,0 +1,14 @@
+node_modules
+.git
+.env
+.env.*
+!.env.example
+.agents
+.antigravity
+.vscode
+Models-of-human-anatomy
+Z-Anatomy
+Z-Anatomy.zip
+scripts
+src/**/*.test.ts
+public/assets
