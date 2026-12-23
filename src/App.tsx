@@ -1,29 +1,53 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Navbar, ActiveTab } from './components/Navbar';
-import { FrontHub } from './components/FrontHub';
-import { AnatomyExplorer } from './components/AnatomyExplorer';
-import { StoicTutor } from './components/StoicTutor';
-import { MCQPractice } from './components/MCQPractice';
-import { BiomedicalPapers } from './components/BiomedicalPapers';
-import { StoicChatbot } from './components/StoicChatbot';
 import { AuthModal } from './components/AuthModal';
 import { GoogleNotesModal } from './components/GoogleNotesModal';
-import { PaymentModal } from './components/PaymentModal';
-import { AdaptiveKILearning } from './components/AdaptiveKILearning';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { safeFetchJson } from './utils/safeFetch';
 import { ANATOMICAL_SYSTEMS, AnatomySystem } from './utils/anatomyData';
-import { UserProfile, loadUserFromStorage, saveUserToStorage } from './utils/userStore';
-import { auth, onAuthStateChanged, testConnection, getAuthHeaders, fetchUserProfileFromFirestore, syncUserProfileToFirestore } from './utils/firebase';
-import { ShieldCheck, Sparkles, Database } from 'lucide-react';
+import { UserProfile, loadUserFromStorage, saveUserToStorage, safeRemoveStorageItem } from './utils/userStore';
+import { getSupabaseClient, isSupabaseConfigured } from './utils/supabase';
+import { flushSyncOutbox, pullAndMergeCloudState } from './utils/cloudSync';
+import {
+  auth,
+  onAuthStateChanged,
+  getAuthHeaders,
+  fetchUserProfileFromFirestore,
+  syncUserProfileToFirestore,
+} from './utils/firebase';
+import { ShieldCheck, Cloud, X } from 'lucide-react';
 
-const VALID_TABS: readonly ActiveTab[] = ['front', 'anatomy', 'adaptive', 'tutor', 'mcq', 'papers', 'chat'];
+// Lazy-load every main screen so the app opens immediately on phones
+// and never downloads 3D models or heavy tools until tapped.
+const AnatomyExplorer = lazy(() =>
+  import('./components/AnatomyExplorer').then((m) => ({ default: m.AnatomyExplorer }))
+);
+const StoicTutor = lazy(() =>
+  import('./components/StoicTutor').then((m) => ({ default: m.StoicTutor }))
+);
+const MCQPractice = lazy(() =>
+  import('./components/MCQPractice').then((m) => ({ default: m.MCQPractice }))
+);
+const BiomedicalPapers = lazy(() =>
+  import('./components/BiomedicalPapers').then((m) => ({ default: m.BiomedicalPapers }))
+);
+
+const VALID_TABS: readonly ActiveTab[] = ['anatomy', 'tutor', 'mcq', 'papers'];
 
 function getInitialTabFromUrl(): ActiveTab {
-  if (typeof window === 'undefined') return 'front';
+  if (typeof window === 'undefined') return 'anatomy';
   const param = new URLSearchParams(window.location.search).get('tab');
-  return param && (VALID_TABS as readonly string[]).includes(param) ? (param as ActiveTab) : 'front';
+  return param && (VALID_TABS as readonly string[]).includes(param)
+    ? (param as ActiveTab)
+    : 'anatomy';
 }
+
+const ScreenLoader: React.FC<{ label?: string }> = ({ label = 'Opening screen...' }) => (
+  <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+    <div className="w-7 h-7 rounded-full border-2 border-zinc-200 border-t-black animate-spin" />
+    <p className="text-xs font-medium text-zinc-600">{label}</p>
+  </div>
+);
 
 function AppInner() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialTabFromUrl);
@@ -32,16 +56,121 @@ function AppInner() {
   // Modals state
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [googleNotesModalOpen, setGoogleNotesModalOpen] = useState(false);
-  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
-  // Test persistent Firestore connection on startup, sync user & verify server subscription
+  // Calm "Try First" prompt shown only after a guest explores or taps a 3D part
+  const [tryFirstPart, setTryFirstPart] = useState<string | null>(null);
+  const [tryFirstDismissed, setTryFirstDismissed] = useState<boolean>(() => {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('stoic_try_first_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleDismissTryFirst = () => {
+    setTryFirstDismissed(true);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('stoic_try_first_dismissed', '1');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Restore Supabase Auth session on reload & merge progress safely on reconnect
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    let active = true;
+
+    const syncFromSupabaseUser = async (sbUser: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, any>;
+    }) => {
+      if (!active) return;
+      const localUser = loadUserFromStorage();
+      const baseUser: UserProfile = {
+        ...localUser,
+        id: sbUser.id,
+        email: sbUser.email || localUser.email,
+        name:
+          sbUser.user_metadata?.display_name ||
+          sbUser.user_metadata?.full_name ||
+          sbUser.user_metadata?.name ||
+          (localUser.id === sbUser.id ? localUser.name : '') ||
+          sbUser.email?.split('@')[0] ||
+          'Medical Scholar',
+        avatar: sbUser.user_metadata?.avatar_url || localUser.avatar || '',
+        instagramHandle:
+          localUser.id === sbUser.id
+            ? localUser.instagramHandle || sbUser.user_metadata?.instagram_handle || ''
+            : sbUser.user_metadata?.instagram_handle || '',
+        title: 'Supabase Member',
+        isAuthenticated: true,
+        authProvider: 'supabase',
+      };
+      setCurrentUser(baseUser);
+      saveUserToStorage(baseUser);
+
+      const { user: merged } = await pullAndMergeCloudState(baseUser);
+      if (active) {
+        setCurrentUser(merged);
+        saveUserToStorage(merged);
+      }
+    };
+
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (active && data.session?.user) {
+          syncFromSupabaseUser(data.session.user).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    const { data: authListener } = client.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (session?.user && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED')) {
+        syncFromSupabaseUser(session.user).catch(() => {});
+      } else if (event === 'SIGNED_OUT') {
+        const local = loadUserFromStorage();
+        if (local.authProvider === 'supabase') {
+          const guestUser: UserProfile = {
+            ...local,
+            id: 'usr-guest',
+            email: '',
+            avatar: '',
+            title: 'Local Session • Sign in to sync',
+            isAuthenticated: false,
+            authProvider: undefined,
+          };
+          setCurrentUser(guestUser);
+          saveUserToStorage(guestUser);
+        }
+      }
+    });
+
+    const handleOnline = () => {
+      flushSyncOutbox().catch(() => {});
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  // Sync signed-in user profile only when authenticated (no unnecessary startup traffic)
   useEffect(() => {
     let isMounted = true;
     const subController = new AbortController();
 
-    testConnection().catch(console.error);
-
-    // Check server-side subscription registry to auto-restore active license for signed-in users
     const checkServerSubscription = async () => {
       const authHeaders = await getAuthHeaders();
       if (!authHeaders.Authorization) return;
@@ -62,8 +191,6 @@ function AppInner() {
           saveUserToStorage(updated);
           return updated;
         });
-      } else if (!res.ok && res.error && res.status !== 0 && res.status !== 401) {
-        console.warn('Backend subscription status check fallback:', res.error);
       }
     };
 
@@ -74,7 +201,6 @@ function AppInner() {
           const remoteProfile = await fetchUserProfileFromFirestore();
           if (!isMounted) return;
           if (remoteProfile) {
-            // Smart subscription preservation: never downgrade an active Pro user with a stale 'free' remote record
             const localUser = loadUserFromStorage();
             const isPro = Boolean(remoteProfile.isPro || localUser.isPro);
             const tier =
@@ -94,16 +220,14 @@ function AppInner() {
             setCurrentUser(mergedUser);
             saveUserToStorage(mergedUser);
 
-            // Sync back to Firestore if local had active subscription that remote missed
             if (isPro && !remoteProfile.isPro) {
               await syncUserProfileToFirestore(mergedUser);
             }
           } else {
-            // Initial sync to Firestore
             await syncUserProfileToFirestore(currentUser);
           }
         } catch (e) {
-          console.warn('Persistent database profile sync status:', e);
+          console.warn('Profile sync skipped:', e);
         }
       }
     });
@@ -114,13 +238,18 @@ function AppInner() {
     };
   }, []);
 
-  // Shared study context across modules
+  // Shared study context across the 4 tabs
   const [currentSystem, setCurrentSystem] = useState<AnatomySystem>(ANATOMICAL_SYSTEMS[0]);
   const [studyMaterial, setStudyMaterial] = useState<string>(ANATOMICAL_SYSTEMS[0].sampleStudyNote);
   const [sourceName, setSourceName] = useState<string>('Pre-loaded: Skeletal Biomechanics');
   const [targetTopic, setTargetTopic] = useState<string>('');
 
-
+  const handleTabChange = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
 
   const handleUpdateMaterial = (newMaterial: string, newSourceName?: string) => {
     setStudyMaterial(newMaterial);
@@ -134,21 +263,21 @@ function AppInner() {
     setStudyMaterial(sys.sampleStudyNote);
     setSourceName(`System Note: ${sys.name}`);
     setTargetTopic('');
-    setActiveTab('tutor');
+    handleTabChange('tutor');
   };
 
   const handleSelectSystemForMCQ = (sys: AnatomySystem) => {
     setCurrentSystem(sys);
     setStudyMaterial(sys.sampleStudyNote);
     setSourceName(`System Note: ${sys.name}`);
-    setActiveTab('mcq');
+    handleTabChange('mcq');
   };
 
   const handleAskTutorWithTopic = (topic: string, material: string) => {
     setStudyMaterial(material);
     setSourceName(`Anatomy Part: ${topic}`);
     setTargetTopic(topic);
-    setActiveTab('tutor');
+    handleTabChange('tutor');
   };
 
   const handleSendPaperToTutor = (abstractText: string, title: string) => {
@@ -156,22 +285,22 @@ function AppInner() {
     setStudyMaterial(paperContent);
     setSourceName(`PubMed: ${title.slice(0, 45)}...`);
     setTargetTopic(`Explain the clinical mechanisms and findings of: ${title}`);
-    setActiveTab('tutor');
+    handleTabChange('tutor');
   };
 
   const handleSendGoogleNoteToTutor = (content: string, title: string) => {
-    const noteContent = `GOOGLE NOTE: ${title}\n\n${content}`;
+    const noteContent = `NOTE: ${title}\n\n${content}`;
     setStudyMaterial(noteContent);
-    setSourceName(`Google Note: ${title}`);
+    setSourceName(`Note: ${title}`);
     setTargetTopic(title);
-    setActiveTab('tutor');
+    handleTabChange('tutor');
   };
 
   const handleSendGoogleNoteToMCQ = (content: string, title: string) => {
-    const noteContent = `GOOGLE NOTE: ${title}\n\n${content}`;
+    const noteContent = `NOTE: ${title}\n\n${content}`;
     setStudyMaterial(noteContent);
-    setSourceName(`Google Note: ${title}`);
-    setActiveTab('mcq');
+    setSourceName(`Note: ${title}`);
+    handleTabChange('mcq');
   };
 
   const handleLoginSuccess = (user: UserProfile) => {
@@ -179,16 +308,47 @@ function AppInner() {
     saveUserToStorage(user);
   };
 
+  const handleSignOutSuccess = () => {
+    const guestUser: UserProfile = {
+      id: 'usr-guest',
+      name: 'Guest Scholar',
+      email: '',
+      avatar: '',
+      title: 'Local Session • Sign in to sync',
+      points: currentUser.points || 0,
+      streakDays: currentUser.streakDays || 0,
+      longestStreak: currentUser.longestStreak || 0,
+      lastStudyDate: currentUser.lastStudyDate,
+      studyHoursTotal: currentUser.studyHoursTotal || 0,
+      completedQuizzes: currentUser.completedQuizzes || 0,
+      accuracyRate: currentUser.accuracyRate || 0,
+      isAuthenticated: false,
+      authProvider: undefined,
+      isPro: false,
+      tier: 'free',
+    };
+    setCurrentUser(guestUser);
+    saveUserToStorage(guestUser);
+    setTryFirstPart(null);
+    safeRemoveStorageItem('stoic_try_first_dismissed');
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('stoic_try_first_dismissed');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-white text-zinc-900 flex flex-col font-sans">
-      {/* Global Navigation Bar */}
+    <div className="min-h-screen bg-white text-zinc-900 flex flex-col font-sans overflow-x-clip">
+      {/* Global 4-Tab Navigation (minimal top bar + thumb-friendly phone bottom bar) */}
       <Navbar
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         currentUser={currentUser}
         onOpenAuth={() => setAuthModalOpen(true)}
         onOpenGoogleNotes={() => setGoogleNotesModalOpen(true)}
-        onOpenPayment={() => setPaymentModalOpen(true)}
         onSelectSystemFromSearch={(sys) => {
           setCurrentSystem(sys);
           setStudyMaterial(sys.sampleStudyNote);
@@ -196,111 +356,135 @@ function AppInner() {
         }}
       />
 
-      {/* Main Content Viewport: Persistent Tabs to Prevent Re-render State Loss */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <div className={activeTab === 'front' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="Front Hub">
-            <FrontHub
-              user={currentUser}
-              onNavigate={(tab) => setActiveTab(tab)}
-              onNavigateToAnatomy={() => setActiveTab('anatomy')}
-              onNavigateToTutor={() => setActiveTab('tutor')}
-              onNavigateToMCQ={() => setActiveTab('mcq')}
-              onNavigateToPapers={() => setActiveTab('papers')}
-              onSelectSystem={(sys) => {
-                setCurrentSystem(sys);
-                setStudyMaterial(sys.sampleStudyNote);
-                setSourceName(`System Note: ${sys.name}`);
-                setActiveTab('anatomy');
-              }}
-              onOpenGoogleNotes={() => setGoogleNotesModalOpen(true)}
-              onOpenAuth={() => setAuthModalOpen(true)}
-            />
+      {/* Active Screen Only — keeps phones fast, light, and free of hidden 3D memory */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-8">
+        {activeTab === 'anatomy' && (
+          <ErrorBoundary moduleName="3D Anatomy">
+            <Suspense fallback={<ScreenLoader label="Opening 3D Anatomy..." />}>
+              <AnatomyExplorer
+                system={currentSystem}
+                onSelectSystem={(sys) => {
+                  setCurrentSystem(sys);
+                  setStudyMaterial(sys.sampleStudyNote);
+                  setSourceName(`System Note: ${sys.name}`);
+                }}
+                onSelectSystemForTutor={handleSelectSystemForTutor}
+                onSelectSystemForMCQ={handleSelectSystemForMCQ}
+                onAskTutorWithTopic={handleAskTutorWithTopic}
+                onPracticeMCQWithTopic={(topic, mat) => {
+                  setStudyMaterial(mat);
+                  setSourceName(`Physio Structure: ${topic}`);
+                  handleTabChange('mcq');
+                }}
+                onGuestPartTapped={(partName) => {
+                  if (!currentUser.isAuthenticated && !tryFirstDismissed) {
+                    setTryFirstPart(partName);
+                  }
+                }}
+                syncToCloud={currentUser.isAuthenticated}
+              />
+            </Suspense>
           </ErrorBoundary>
-        </div>
+        )}
 
-        <div className={activeTab === 'anatomy' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="3D Anatomy Explorer">
-            <AnatomyExplorer
-              system={currentSystem}
-              onSelectSystem={(sys) => {
-                setCurrentSystem(sys);
-                setStudyMaterial(sys.sampleStudyNote);
-                setSourceName(`System Note: ${sys.name}`);
-              }}
-              onSelectSystemForTutor={handleSelectSystemForTutor}
-              onSelectSystemForMCQ={handleSelectSystemForMCQ}
-              onAskTutorWithTopic={handleAskTutorWithTopic}
-              onPracticeMCQWithTopic={(topic, mat) => {
-                setStudyMaterial(mat);
-                setSourceName(`Physio Structure: ${topic}`);
-                setActiveTab('mcq');
-              }}
-              syncToCloud={currentUser.isAuthenticated}
-            />
+        {activeTab === 'tutor' && (
+          <ErrorBoundary moduleName="AI Tutor">
+            <Suspense fallback={<ScreenLoader label="Opening AI Tutor..." />}>
+              <StoicTutor
+                initialMaterial={studyMaterial}
+                initialTopic={targetTopic}
+                sourceName={sourceName}
+                onUpdateMaterial={handleUpdateMaterial}
+                onNavigateToMCQ={(mat) => {
+                  handleUpdateMaterial(mat);
+                  handleTabChange('mcq');
+                }}
+              />
+            </Suspense>
           </ErrorBoundary>
-        </div>
+        )}
 
-        <div className={activeTab === 'adaptive' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="Adaptive KI Learning">
-            <AdaptiveKILearning
-              userId={currentUser.id || 'usr-1'}
-              onNavigateToAnatomy={() => setActiveTab('anatomy')}
-            />
+        {activeTab === 'mcq' && (
+          <ErrorBoundary moduleName="MCQs & Past Papers">
+            <Suspense fallback={<ScreenLoader label="Opening MCQs & Past Papers..." />}>
+              <MCQPractice
+                material={studyMaterial}
+                systemName={sourceName || currentSystem.name}
+                onOpenTutor={() => handleTabChange('tutor')}
+                onUpdateMaterial={handleUpdateMaterial}
+              />
+            </Suspense>
           </ErrorBoundary>
-        </div>
+        )}
 
-        <div className={activeTab === 'tutor' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="STOIC AI Tutor">
-            <StoicTutor
-              initialMaterial={studyMaterial}
-              initialTopic={targetTopic}
-              sourceName={sourceName}
-              onUpdateMaterial={handleUpdateMaterial}
-              onNavigateToMCQ={(mat) => {
-                handleUpdateMaterial(mat);
-                setActiveTab('mcq');
-              }}
-            />
+        {activeTab === 'papers' && (
+          <ErrorBoundary moduleName="Research Papers">
+            <Suspense fallback={<ScreenLoader label="Opening Research Papers..." />}>
+              <BiomedicalPapers onSendToTutor={handleSendPaperToTutor} />
+            </Suspense>
           </ErrorBoundary>
-        </div>
-
-        <div className={activeTab === 'mcq' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="MCQ Practice">
-            <MCQPractice
-              material={studyMaterial}
-              systemName={sourceName || currentSystem.name}
-              onOpenTutor={() => setActiveTab('tutor')}
-              onUpdateMaterial={handleUpdateMaterial}
-            />
-          </ErrorBoundary>
-        </div>
-
-        <div className={activeTab === 'papers' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="Biomedical Papers">
-            <BiomedicalPapers onSendToTutor={handleSendPaperToTutor} />
-          </ErrorBoundary>
-        </div>
-
-        <div className={activeTab === 'chat' ? 'block' : 'hidden'}>
-          <ErrorBoundary moduleName="STOIC Chatbot">
-            <StoicChatbot
-              currentSystem={currentSystem}
-              uploadedMaterial={studyMaterial}
-            />
-          </ErrorBoundary>
-        </div>
+        )}
       </main>
 
-      {/* Email Login / Auth Modal */}
+      {/* Non-pushy "Try First" prompt after guest taps a 3D part */}
+      {!currentUser.isAuthenticated && tryFirstPart && !tryFirstDismissed && !authModalOpen && (
+        <div
+          className="fixed left-3 right-3 bottom-[72px] lg:left-auto lg:right-6 lg:bottom-6 lg:max-w-sm z-30 bg-white border border-zinc-300 rounded-2xl shadow-lg p-3.5 flex flex-col gap-2.5"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-zinc-100 border border-zinc-200 flex items-center justify-center shrink-0">
+                <Cloud className="w-4 h-4 text-zinc-900" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-zinc-900 leading-snug">
+                  Explored {tryFirstPart}
+                </p>
+                <p className="text-[11px] text-zinc-500 leading-snug mt-0.5">
+                  Sign in anytime to save your streak and quiz progress across devices.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleDismissTryFirst}
+              className="p-1 rounded-lg text-zinc-400 hover:text-black cursor-pointer shrink-0"
+              aria-label="Dismiss sign-in reminder"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="flex-1 py-2 px-3 rounded-xl bg-black hover:bg-zinc-800 text-white text-xs font-bold cursor-pointer transition-colors"
+            >
+              Sign in to save progress
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissTryFirst}
+              className="py-2 px-3 rounded-xl border border-zinc-200 hover:border-black text-zinc-700 text-xs font-semibold cursor-pointer transition-colors"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sign-in / Account Modal */}
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         currentUser={currentUser}
         onLoginSuccess={handleLoginSuccess}
+        onSignOutSuccess={handleSignOutSuccess}
       />
 
-      {/* Google Notes Modal & Sync Manager */}
+      {/* Saved Notes Modal */}
       <GoogleNotesModal
         isOpen={googleNotesModalOpen}
         onClose={() => setGoogleNotesModalOpen(false)}
@@ -309,45 +493,21 @@ function AppInner() {
         onSendToMCQ={handleSendGoogleNoteToMCQ}
       />
 
-      {/* Pillar 4: Simulated Sandbox Paywall Modal */}
-      <PaymentModal
-        isOpen={paymentModalOpen}
-        onClose={() => setPaymentModalOpen(false)}
-        currentUser={currentUser}
-        onUpdateUser={(updated) => {
-          setCurrentUser(updated);
-          saveUserToStorage(updated);
-        }}
-      />
-
-      {/* Minimalist Monochrome Footer */}
-      <footer className="border-t border-zinc-200 bg-white py-6 px-4 text-xs text-zinc-500 mt-12">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+      {/* Lightweight Footer (hidden behind extra padding on phones) */}
+      <footer className="border-t border-zinc-200 bg-white py-5 px-4 text-xs text-zinc-500 pb-24 lg:pb-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded bg-black text-white font-bold text-xs flex items-center justify-center">
+            <div className="w-5 h-5 rounded bg-black text-white font-bold text-[10px] flex items-center justify-center">
               S
             </div>
-            <span className="font-bold text-zinc-900">
-              STOIC
-            </span>
+            <span className="font-bold text-zinc-900">STOIC</span>
             <span>•</span>
-            <span>3D Anatomy, Strict Grounded Tutor &amp; USMLE Simulators</span>
+            <span>3D Physio Atlas, AI Tutor &amp; Study Drills</span>
           </div>
-
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-500">
-            <span className="flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-zinc-900" />
-              <span>Grounded Evidence Citations</span>
-            </span>
-            <span>•</span>
-            <span>Google Notes Sync</span>
-            <span>•</span>
-            <span>NCBI PubMed Grounded</span>
-          </div>
-        </div>
-
-        <div className="max-w-7xl mx-auto mt-4 pt-4 border-t border-zinc-100 text-[10px] text-zinc-400 leading-relaxed">
-          Disclaimer: STOIC is an interactive medical &amp; biomechanical education platform designed for students, residents, and instructors. Content is synthesized from uploaded materials, peer-reviewed literature, standard anatomical texts, and physical principles.
+          <span className="flex items-center gap-1 text-[11px] text-zinc-500">
+            <ShieldCheck className="w-3.5 h-3.5 text-zinc-800" />
+            <span>Open &amp; Free Clinical Sources</span>
+          </span>
         </div>
       </footer>
     </div>

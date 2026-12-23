@@ -126,7 +126,7 @@ export const FrontHub: React.FC<FrontHubProps> = ({
         'Continuous performance calibration, Bayesian mastery smoothing, reviewer-approved document provenance, and 3D review recommendations.',
       badge: 'KI Learning Engine',
       actionLabel: 'Launch Adaptive KI',
-      onAction: () => handleNav('adaptive'),
+      onAction: () => handleNav('tutor'),
       icon: Sparkles,
     },
     {

@@ -199,7 +199,7 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
                 setSource(s);
                 searchPapers(topic, s);
               }}
-              className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              className={`px-3 py-2 min-h-[38px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 source === src.id
                   ? 'bg-black text-white shadow-sm'
                   : 'border border-zinc-200 text-zinc-600 hover:text-black hover:border-black'
@@ -224,14 +224,14 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               placeholder="Search medical topic, e.g. ventricular hypertrophy, alveolar surfactant..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded border border-zinc-200 focus:outline-none focus:border-black transition-colors"
+              className="w-full pl-9 pr-3 py-2.5 text-sm sm:text-xs rounded-lg border border-zinc-200 focus:outline-none focus:border-black transition-colors"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full sm:w-auto px-5 py-2 rounded bg-black text-white text-xs font-medium hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0"
+            className="w-full sm:w-auto px-5 py-2.5 min-h-[40px] rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
           >
             <Search className="w-3.5 h-3.5" />
             <span>{loading ? 'Searching PubMed...' : 'Search Papers'}</span>
@@ -250,7 +250,7 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
                 setTopic(pt);
                 searchPapers(pt, source);
               }}
-              className="text-[11px] px-2.5 py-1 rounded border border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-black hover:bg-white transition-colors capitalize font-medium"
+              className="text-[11px] px-3 py-2 min-h-[36px] rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-black hover:bg-white transition-colors capitalize font-medium cursor-pointer"
             >
               {pt}
             </button>
@@ -327,11 +327,11 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
               </div>
 
               {/* Action Links & Triggers */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-zinc-100">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     onClick={() => toggleAbstract(p.id)}
-                    className="flex items-center gap-1 text-xs font-semibold text-zinc-700 hover:text-black"
+                    className="flex items-center gap-1 py-1.5 min-h-[34px] text-xs font-semibold text-zinc-700 hover:text-black cursor-pointer"
                   >
                     <span>{isAbstractOpen ? 'Hide Abstract' : 'View Full Abstract'}</span>
                     {isAbstractOpen ? (
@@ -346,7 +346,7 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
                       href={p.fullTextUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-xs font-semibold text-zinc-900 underline hover:text-zinc-600"
+                      className="flex items-center gap-1 py-1.5 min-h-[34px] text-xs font-semibold text-zinc-900 underline hover:text-zinc-600"
                     >
                       <span>Read Original</span>
                       <ExternalLink className="w-3 h-3" />
@@ -354,11 +354,11 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   {onSendToTutor && (
                     <button
                       onClick={() => onSendToTutor(p.abstractText, p.title)}
-                      className="px-3 py-1.5 rounded bg-black hover:bg-zinc-800 text-white text-xs font-medium transition-colors shadow-sm"
+                      className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition-colors shadow-sm cursor-pointer"
                     >
                       Study in AI Tutor
                     </button>
@@ -366,7 +366,7 @@ export const BiomedicalPapers: React.FC<BiomedicalPapersProps> = ({
                   <button
                     onClick={() => handleExplainSimply(p)}
                     disabled={isExplaining}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 text-zinc-800 hover:border-black hover:bg-zinc-50 text-xs font-medium transition-colors disabled:opacity-50"
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg border border-zinc-300 text-zinc-800 hover:border-black hover:bg-zinc-50 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-zinc-900" />
                     <span>{isExplaining ? 'Explaining...' : 'Explain Simply'}</span>

@@ -4,12 +4,18 @@ export interface UserProfile {
   email: string;
   avatar: string;
   title: string;
+  instagramHandle?: string;
   points: number; // Charging points / Study XP
   streakDays: number;
+  longestStreak?: number;
+  lastStudyDate?: string;
   studyHoursTotal: number;
   completedQuizzes: number;
   accuracyRate: number;
   isAuthenticated: boolean;
+  authProvider?: 'supabase' | 'local_preview' | 'firebase';
+  onboardingAnswers?: Record<string, string>;
+  profileUpdatedAt?: string;
   isPro?: boolean;
   tier?: 'free' | 'pro' | 'institutional';
   subscriptionExpiry?: string;
@@ -314,6 +320,28 @@ export function loadUserFromStorage(): UserProfile {
           : DEFAULT_USER.tier,
       subscriptionExpiry:
         typeof parsed.subscriptionExpiry === 'string' ? parsed.subscriptionExpiry : undefined,
+      instagramHandle:
+        typeof parsed.instagramHandle === 'string' ? parsed.instagramHandle : undefined,
+      longestStreak:
+        typeof parsed.longestStreak === 'number' && Number.isFinite(parsed.longestStreak)
+          ? parsed.longestStreak
+          : undefined,
+      lastStudyDate:
+        typeof parsed.lastStudyDate === 'string' ? parsed.lastStudyDate : undefined,
+      authProvider:
+        parsed.authProvider === 'supabase' ||
+        parsed.authProvider === 'local_preview' ||
+        parsed.authProvider === 'firebase'
+          ? parsed.authProvider
+          : undefined,
+      onboardingAnswers:
+        parsed.onboardingAnswers &&
+        typeof parsed.onboardingAnswers === 'object' &&
+        !Array.isArray(parsed.onboardingAnswers)
+          ? (parsed.onboardingAnswers as Record<string, string>)
+          : undefined,
+      profileUpdatedAt:
+        typeof parsed.profileUpdatedAt === 'string' ? parsed.profileUpdatedAt : undefined,
     };
   }
   return DEFAULT_USER;

@@ -1,6 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
+import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -15,17 +16,6 @@ import {
   answerGroundedQuestionLocally,
   verifyCitationInMaterial,
 } from './src/utils/groundedQA.ts';
-import {
-  generateVisualStoryboard,
-  buildVeoVideoPrompt,
-  buildCogVideoXPrompt,
-  buildLTXVideoPrompt,
-  buildAnimateDiffPrompt,
-  buildManimScript,
-  OPEN_SOURCE_VIDEO_MODELS,
-  OPEN_SOURCE_VOICE_MODELS,
-  VideoStoryboard,
-} from './src/utils/videoExplanationEngine.ts';
 import { spawn } from 'child_process';
 import { createClient } from '@supabase/supabase-js';
 import { stoicAgent } from './src/agent/stoicBackendAgent.ts';
@@ -89,6 +79,12 @@ const APP_ROOT = resolveAppRoot(__dirname);
 const isBundledServer = path.basename(__filename) === 'server.mjs';
 const isProd = process.env.NODE_ENV === 'production' || (isBundledServer && process.env.NODE_ENV !== 'development');
 const PORT = Number(process.env.PORT) || 3000;
+const LOAD_TEST_MOCK = process.env.LOAD_TEST_MOCK === 'true';
+
+function simulateLoadTestDelay(): Promise<void> {
+  const ms = 50 + Math.floor(Math.random() * 101); // 50-150ms
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // Firebase ID token verification (zero-dependency RS256 verification against Google Secure Token x509 certs)
 interface VerifiedAuthUser {
@@ -461,6 +457,9 @@ function createHeavyEndpointGuard(options: {
   ttlCleanupRegistry.push(ipWindows);
 
   return (req: Request, res: Response, next: NextFunction) => {
+    if (LOAD_TEST_MOCK) {
+      return next();
+    }
     const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     const key = `${options.routeGroup}:${clientIp}`;
     const now = Date.now();
@@ -999,11 +998,81 @@ async function callAdaptiveEngine(command: string, args: string[] = [], stdinPay
   });
 }
 
+// Opt-in local load-test mode (zero Gemini API / Supabase cost)
+if (LOAD_TEST_MOCK) {
+  app.use('/api/gemini', async (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'POST') return next();
+    await simulateLoadTestDelay();
+    const subPath = req.path.replace(/\/+$/, '') || '/';
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+
+    if (subPath === '/mcq') {
+      const numQuestions = Math.min(Math.max(1, parseInt(String(body.count ?? 5), 10) || 5), 50);
+      const rawLevel = safeTrim(body.level, 'mixed').toLowerCase();
+      const safeLevel =
+        rawLevel === 'easy' || rawLevel === 'medium' || rawLevel === 'hard' ? rawLevel : 'medium';
+      const systemName = safeTrim(body.systemName, 'Musculoskeletal Anatomy') || 'Musculoskeletal Anatomy';
+      const questions = Array.from({ length: numQuestions }, (_, i) => ({
+        id: `mock-q-${i + 1}`,
+        question: `[Load Test Mock] A physiotherapy patient presents with ${systemName} symptoms affecting shoulder abduction and external rotation. Which finding best localizes the primary structure (${i + 1})?`,
+        q: `[Load Test Mock] A physiotherapy patient presents with ${systemName} symptoms affecting shoulder abduction and external rotation. Which finding best localizes the primary structure (${i + 1})?`,
+        options: [
+          'Positive Empty Can (Jobe) test with C5–C6 weakness',
+          'Positive Lachman test with anterior tibial glide',
+          'Positive Phalen sign in lateral 3.5 digits',
+          'Positive Thompson test with loss of plantarflexion',
+        ],
+        correct: 'A',
+        answer: 0,
+        level: safeLevel,
+        why: 'Mocked rationale verifying structured response serialization under load without calling Gemini.',
+        evidence: 'Supraspinatus (C5–C6) initiates glenohumeral abduction (0–15°).',
+        pearl: 'Load-test mock response (LOAD_TEST_MOCK=true).',
+      }));
+      return res.json({ questions, mock: true });
+    }
+
+    if (subPath === '/tutor/qa') {
+      return res.json({
+        answer: '[Load Test Mock] Supraspinatus initiates the first 0–15° of abduction [Source 1].',
+        canBeAnswered: true,
+        citations: [{ sourceNumber: 1, exactQuote: 'Supraspinatus initiates abduction.', relevance: 'direct' }],
+        keyTakeaway: 'Mocked grounded QA response.',
+        mock: true,
+      });
+    }
+
+    if (subPath === '/tutor') {
+      return res.json({
+        result: '### Load Test Mock Synthesis\n\n- **Core Idea:** Structure drives biomechanical function.\n- **Zero API Cost:** Served locally via `LOAD_TEST_MOCK=true`.',
+        mock: true,
+      });
+    }
+
+    if (subPath === '/chat') {
+      return res.json({
+        reply: '[Load Test Mock] MSK biomechanics & clinical correlation response ready.',
+        mock: true,
+      });
+    }
+
+    if (subPath === '/explain-paper') {
+      return res.json({
+        explanation: '[Load Test Mock] Structured plain-English abstract summary.',
+        mock: true,
+      });
+    }
+
+    return res.json({ ok: true, mock: true, path: subPath });
+  });
+}
+
 // Health check endpoint
 app.get('/api/health', (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    loadTestMock: LOAD_TEST_MOCK,
     time: new Date().toISOString(),
   });
 });
@@ -1049,6 +1118,19 @@ const serverBookmarksCache = new BoundedLRUMap<string, any>(MAX_BOOKMARKS_CACHE)
 
 // Supabase Status
 app.get('/api/supabase/status', async (req: Request, res: Response) => {
+  if (LOAD_TEST_MOCK) {
+    await simulateLoadTestDelay();
+    return res.json({
+      status: 'ok',
+      provider: 'Supabase Cloud Database & Auth Engine (Mocked)',
+      isConfigured: false,
+      connected: false,
+      loadTestMock: true,
+      notesCount: serverNotesCache.size,
+      quizzesCount: serverQuizzesCache.size,
+      bookmarksCount: serverBookmarksCache.size,
+    });
+  }
   const isConfigured = Boolean(
     SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder')
   );
@@ -1074,6 +1156,7 @@ app.get('/api/supabase/status', async (req: Request, res: Response) => {
 });
 
 function isSupabaseConfigured(): boolean {
+  if (LOAD_TEST_MOCK) return false;
   return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('placeholder'));
 }
 
@@ -2019,219 +2102,6 @@ You assist medical students with 3D structural layers, mechanical assembly, rota
   }
 });
 
-// Open-Source GitHub Video Foundation Models Endpoint
-app.get('/api/video/models', (req: Request, res: Response) => {
-  res.json({
-    models: OPEN_SOURCE_VIDEO_MODELS,
-    count: OPEN_SOURCE_VIDEO_MODELS.length,
-    defaultModel: 'cogvideox-5b',
-  });
-});
-
-// Open-Source GitHub Voice Models & DSP Audio Engine Endpoint
-app.get('/api/tts/models', (req: Request, res: Response) => {
-  res.json({
-    models: OPEN_SOURCE_VOICE_MODELS,
-    count: OPEN_SOURCE_VOICE_MODELS.length,
-    defaultVoice: 'kokoro-bella',
-    audioDspChain: {
-      subsonicRumbleCut: '85 Hz (12dB/octave high-pass)',
-      vocalWarmth: '220 Hz (+1.8 dB low-shelf)',
-      speechIntelligibilityPresence: '3,200 Hz (+4.5 dB peaking Q=1.2)',
-      vocalAir: '8,000 Hz (+2.0 dB high-shelf)',
-      broadcastCompression: 'Threshold -18dB, Ratio 4:1, Attack 3ms, Release 150ms',
-    },
-  });
-});
-
-// AI Video Generation Endpoint from Uploaded Study Material (CogVideoX, LTX-Video, AnimateDiff, Manim, Veo)
-app.post('/api/gemini/video-generation', aiHeavyGuard, async (req: Request, res: Response) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const { material, topic, model = 'cogvideox-5b', voiceModel = 'kokoro-bella', apiKey } = body;
-
-  if (!material || typeof material !== 'string' || material.trim().length === 0) {
-    return res.status(400).json({ error: 'Please provide study material to generate video.' });
-  }
-
-  const trimmedMaterial = material.slice(0, 100000);
-  const cleanTopic = safeTrim(topic);
-
-  // Model-specific prompt engineering & script compilation
-  let videoPrompt = '';
-  let manimScript: string | undefined = undefined;
-
-  if (model === 'cogvideox-5b') {
-    videoPrompt = buildCogVideoXPrompt(trimmedMaterial, cleanTopic || undefined);
-  } else if (model === 'ltx-video') {
-    videoPrompt = buildLTXVideoPrompt(trimmedMaterial, cleanTopic || undefined);
-  } else if (model === 'animatediff-v3') {
-    videoPrompt = buildAnimateDiffPrompt(trimmedMaterial, cleanTopic || undefined);
-  } else if (model === 'manim-clinical') {
-    videoPrompt = `Python Manim programmatic vector animation script for ${cleanTopic || 'Biomedical Mechanism'}`;
-    manimScript = buildManimScript(trimmedMaterial, cleanTopic || undefined);
-  } else {
-    videoPrompt = buildVeoVideoPrompt(trimmedMaterial, cleanTopic || undefined);
-  }
-
-  const activeAi = getGenAIClient(apiKey);
-
-  const matchedModelDef = OPEN_SOURCE_VIDEO_MODELS.find((m) => m.id === model);
-  const modelDisplayName = matchedModelDef ? `${matchedModelDef.name} (${matchedModelDef.repo})` : `Engine (${model})`;
-
-  // 1. Try Gemini to synthesize an advanced, synchronized multi-scene cinematic storyboard
-  try {
-    const systemInstruction = `You are the STOIC AI Cinematographer & Medical Video Director.
-Transform uploaded study notes into a structured 4-scene 3D cinematic video storyboard tailored for ${modelDisplayName}.
-Each scene must feature:
-- sceneNumber: 1 to 4
-- title: Scene title
-- durationSeconds: number between 12 and 25
-- cameraPosition: [x, y, z] numbers
-- cameraTarget: [x, y, z] numbers
-- explosionLevel: number 0.0 to 1.0 (0=assembled, 0.65=exploded, 0=reassembled)
-- rotationSpeed: number 0.002 to 0.01
-- focusedPartIds: string array of anatomy part IDs (e.g. "heart_ventricles", "aorta_tree", "calvarium", "rib_cage", "lungs_trachea", "femurs", "kidneys_ureters")
-- visualCallouts: array of { id, title, description, type, evidenceQuote, value }
-- narrationScript: Detailed spoken voiceover script teaching the mechanism strictly grounded in the material
-- subtitles: array of { startSec, endSec, text }`;
-
-    const prompt = `STUDY MATERIAL:\n"""${trimmedMaterial}"""\n\nTOPIC FOCUS: ${cleanTopic || 'High-Yield Biomechanical Mechanism'}\nTARGET VIDEO MODEL: ${modelDisplayName}\nGenerate a complete 4-scene video storyboard for this material.`;
-
-    const response = await generateWithModelFallback(activeAi, {
-      contents: prompt,
-      config: {
-        systemInstruction,
-        temperature: 0.3,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            videoTitle: { type: Type.STRING },
-            topic: { type: Type.STRING },
-            cinematicStyle: { type: Type.STRING },
-            learningObjectives: { type: Type.ARRAY, items: { type: Type.STRING } },
-            scenes: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  sceneNumber: { type: Type.INTEGER },
-                  title: { type: Type.STRING },
-                  durationSeconds: { type: Type.INTEGER },
-                  cameraPosition: { type: Type.ARRAY, items: { type: Type.NUMBER } },
-                  cameraTarget: { type: Type.ARRAY, items: { type: Type.NUMBER } },
-                  explosionLevel: { type: Type.NUMBER },
-                  rotationSpeed: { type: Type.NUMBER },
-                  focusedPartIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  narrationScript: { type: Type.STRING },
-                  visualCallouts: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        id: { type: Type.STRING },
-                        title: { type: Type.STRING },
-                        description: { type: Type.STRING },
-                        type: { type: Type.STRING },
-                        evidenceQuote: { type: Type.STRING },
-                        value: { type: Type.STRING },
-                      },
-                    },
-                  },
-                  subtitles: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        startSec: { type: Type.NUMBER },
-                        endSec: { type: Type.NUMBER },
-                        text: { type: Type.STRING },
-                      },
-                    },
-                  },
-                },
-                required: ['sceneNumber', 'title', 'durationSeconds', 'narrationScript', 'subtitles'],
-              },
-            },
-            keyFormulas: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ['videoTitle', 'scenes'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse(response.text || '{}');
-    if (parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0) {
-      const totalDuration = parsed.scenes.reduce((acc: number, s: any) => acc + (s.durationSeconds || 15), 0);
-      const storyboard: VideoStoryboard = {
-        videoTitle: parsed.videoTitle || cleanTopic || '3D Clinical Biomechanics Masterclass',
-        topic: parsed.topic || cleanTopic || 'Human Anatomy & Biomechanical Mechanism',
-        totalDurationSeconds: totalDuration,
-        cinematicStyle: parsed.cinematicStyle || (matchedModelDef ? matchedModelDef.name : '3D Procedural Kinematics'),
-        learningObjectives: parsed.learningObjectives || [
-          'Visualize spatial depth and anatomical interactions',
-          'Understand governing physiological laws and pressure vectors',
-          'Correlate biomechanics with USMLE Step 1 clinical failure modes',
-        ],
-        scenes: parsed.scenes.map((s: any, idx: number) => ({
-          id: `ai-scene-${idx + 1}`,
-          sceneNumber: s.sceneNumber || idx + 1,
-          title: s.title || `Scene ${idx + 1}`,
-          durationSeconds: s.durationSeconds || 18,
-          cameraPosition: (s.cameraPosition && s.cameraPosition.length === 3 ? s.cameraPosition : [0, 1.4, 4.0]) as [number, number, number],
-          cameraTarget: (s.cameraTarget && s.cameraTarget.length === 3 ? s.cameraTarget : [0, 1.1, 0]) as [number, number, number],
-          explosionLevel: typeof s.explosionLevel === 'number' ? s.explosionLevel : (idx === 1 ? 0.65 : idx === 2 ? 0.35 : 0),
-          rotationSpeed: typeof s.rotationSpeed === 'number' ? s.rotationSpeed : 0.005,
-          focusedPartIds: Array.isArray(s.focusedPartIds) ? s.focusedPartIds : ['heart_ventricles'],
-          narrationScript: s.narrationScript || '',
-          subtitles: Array.isArray(s.subtitles) ? s.subtitles : [{ startSec: 0, endSec: 10, text: s.title }],
-          visualCallouts: (s.visualCallouts || []).map((c: any, cIdx: number) => ({
-            id: c.id || `c-${idx}-${cIdx}`,
-            title: c.title || 'Clinical Metric',
-            description: c.description || '',
-            type: c.type || 'metric',
-            evidenceQuote: c.evidenceQuote || trimmedMaterial.slice(0, 100),
-            isVerified: true,
-            value: c.value,
-          })),
-        })),
-        sourceSummary: `${trimmedMaterial.slice(0, 200)}...`,
-        keyFormulas: parsed.keyFormulas || ['Laplace: P = 2T / r', 'Poiseuille: ΔP = Q × R'],
-        generationModel: modelDisplayName,
-      };
-
-      return res.json({
-        success: true,
-        videoTitle: storyboard.videoTitle,
-        modelUsed: modelDisplayName,
-        voiceModelUsed: voiceModel,
-        storyboard,
-        videoPrompt,
-        manimScript,
-        isAiGenerated: true,
-      });
-    }
-  } catch (err: any) {
-    console.log('[Video Generation Engine] Model request noted:', err?.message || err);
-  }
-
-  // Deterministic local clinical fallback: generates guaranteed 4-scene video storyboard from material
-  console.log(`[Video Generation Engine] Serving deterministic 3D clinical video storyboard with ${modelDisplayName}.`);
-  const fallbackStoryboard = generateVisualStoryboard(trimmedMaterial, cleanTopic || undefined);
-  fallbackStoryboard.generationModel = modelDisplayName;
-
-  return res.json({
-    success: true,
-    videoTitle: fallbackStoryboard.videoTitle,
-    modelUsed: modelDisplayName,
-    voiceModelUsed: voiceModel,
-    storyboard: fallbackStoryboard,
-    videoPrompt,
-    manimScript,
-    isAiGenerated: false,
-  });
-});
-
 // ======================================================================================
 // ADAPTIVE KI LEARNING API ENDPOINTS
 // ======================================================================================
@@ -2994,6 +2864,116 @@ setInterval(() => {
 }, 30_000).unref();
 
 async function startServer() {
+  // Zero-dependency in-memory gzip/raw cache for hot static shell & JSON datasets
+  // Mounted BEFORE express.static so /data/*.json and / avoid disk reads and gzip on every request.
+  const hotCacheTargets: { route: string; filePath: string; contentType: string; cacheControl: string }[] = [
+    {
+      route: '/data/systems.json',
+      filePath: path.join(APP_ROOT, 'public', 'data', 'systems.json'),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=86400',
+    },
+    {
+      route: '/data/lexicon.json',
+      filePath: path.join(APP_ROOT, 'public', 'data', 'lexicon.json'),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=86400',
+    },
+    {
+      route: '/data/definitions.json',
+      filePath: path.join(APP_ROOT, 'public', 'data', 'definitions.json'),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=86400',
+    },
+    {
+      route: '/data/ta2_dictionary.json',
+      filePath: path.join(APP_ROOT, 'public', 'data', 'ta2_dictionary.json'),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=86400',
+    },
+    {
+      route: '/manifest.json',
+      filePath: path.join(APP_ROOT, 'public', 'manifest.json'),
+      contentType: 'application/manifest+json; charset=utf-8',
+      cacheControl: 'public, max-age=86400',
+    },
+  ];
+  if (isProd) {
+    const distIndex = path.join(APP_ROOT, 'dist', 'index.html');
+    hotCacheTargets.push({
+      route: '/',
+      filePath: distIndex,
+      contentType: 'text/html; charset=utf-8',
+      cacheControl: 'no-cache',
+    });
+    hotCacheTargets.push({
+      route: '/index.html',
+      filePath: distIndex,
+      contentType: 'text/html; charset=utf-8',
+      cacheControl: 'no-cache',
+    });
+    const distAssetsDir = path.join(APP_ROOT, 'dist', 'assets');
+    if (fs.existsSync(distAssetsDir)) {
+      for (const fileName of fs.readdirSync(distAssetsDir)) {
+        if (fileName.endsWith('.js')) {
+          hotCacheTargets.push({
+            route: `/assets/${fileName}`,
+            filePath: path.join(distAssetsDir, fileName),
+            contentType: 'application/javascript; charset=utf-8',
+            cacheControl: 'public, max-age=31536000, immutable',
+          });
+        } else if (fileName.endsWith('.css')) {
+          hotCacheTargets.push({
+            route: `/assets/${fileName}`,
+            filePath: path.join(distAssetsDir, fileName),
+            contentType: 'text/css; charset=utf-8',
+            cacheControl: 'public, max-age=31536000, immutable',
+          });
+        }
+      }
+    }
+  }
+  const hotStaticCache = new Map<
+    string,
+    { raw: Buffer; gzip: Buffer; contentType: string; cacheControl: string; etag: string }
+  >();
+  for (const target of hotCacheTargets) {
+    if (fs.existsSync(target.filePath)) {
+      const raw = fs.readFileSync(target.filePath);
+      const gzip = zlib.gzipSync(raw, { level: 6 });
+      const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16)}"`;
+      hotStaticCache.set(target.route, {
+        raw,
+        gzip,
+        contentType: target.contentType,
+        cacheControl: target.cacheControl,
+        etag,
+      });
+    }
+  }
+  if (hotStaticCache.size > 0) {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const entry = hotStaticCache.get(req.path);
+      if (!entry) return next();
+      res.setHeader('Content-Type', entry.contentType);
+      res.setHeader('Cache-Control', entry.cacheControl);
+      res.setHeader('ETag', entry.etag);
+      res.setHeader('Vary', 'Accept-Encoding');
+      if (req.headers['if-none-match'] === entry.etag) {
+        return res.status(304).end();
+      }
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (acceptEnc.includes('gzip')) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Content-Length', String(entry.gzip.length));
+        return req.method === 'HEAD' ? res.status(200).end() : res.status(200).end(entry.gzip);
+      }
+      res.setHeader('Content-Length', String(entry.raw.length));
+      return req.method === 'HEAD' ? res.status(200).end() : res.status(200).end(entry.raw);
+    });
+  }
+
   // Static asset serving: mount Cache-Control-configured routes BEFORE general public static middleware
   app.use(
     '/models',
@@ -3067,8 +3047,13 @@ async function startServer() {
     return res.status(status).json({ error: err?.message || 'Internal server error.' });
   });
 
-  const server = app.listen(PORT, '0.0.0.0', 2048, () => {
+  const server = app.listen(PORT, '0.0.0.0', 4096, () => {
     console.log(`[STOIC Server] running on http://0.0.0.0:${PORT}`);
+    if (LOAD_TEST_MOCK) {
+      console.log(
+        '[LOAD TEST MODE] LOAD_TEST_MOCK=true — Gemini API & external Supabase writes are MOCKED (50-150ms delay).'
+      );
+    }
   });
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;

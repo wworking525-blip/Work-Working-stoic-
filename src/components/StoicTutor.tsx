@@ -23,7 +23,6 @@ import {
   FileCheck,
   Layers,
   ArrowRight,
-  Film,
   PlayCircle,
   Eye,
   Compass,
@@ -44,13 +43,6 @@ import {
   generateSimplifiedExplanation,
   generatePodcastScript,
 } from '../utils/medicalEngine';
-import { VisualVideoPlayer } from './VisualVideoPlayer';
-import {
-  generateVisualStoryboard,
-  VideoStoryboard,
-  OPEN_SOURCE_VIDEO_MODELS,
-  OPEN_SOURCE_VOICE_MODELS,
-} from '../utils/videoExplanationEngine';
 import {
   REDDIT_STUDENT_MNEMONICS,
   searchCommunityMnemonics,
@@ -85,19 +77,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
     propSourceName || (initialMaterial ? 'Active System Notes' : 'Pre-loaded: Skeletal Biomechanics')
   );
   const [question, setQuestion] = useState<string>(initialTopic || '');
-  const [mode, setMode] = useState<'video' | 'qa' | 'first_principles' | 'simple' | 'podcast'>('video');
-
-  const [selectedVideoModel, setSelectedVideoModel] = useState<string>('wan-2.1');
-  const [videoStatusMessage, setVideoStatusMessage] = useState<string | null>(null);
-
-  const defaultStoryboard = useMemo(() => {
-    return generateVisualStoryboard(material, question.trim() || undefined, selectedVideoModel);
-  }, [material, question, selectedVideoModel]);
-
-  const [aiStoryboard, setAiStoryboard] = useState<VideoStoryboard | null>(null);
-  const [generatingVideo, setGeneratingVideo] = useState(false);
-
-  const currentStoryboard = aiStoryboard || defaultStoryboard;
+  const [mode, setMode] = useState<'qa' | 'first_principles' | 'simple' | 'podcast'>('qa');
 
   const [loading, setLoading] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
@@ -193,12 +173,34 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
     }
   }, [initialTopic]);
 
-  const stats = calculateTextStats(material);
+  const stats = useMemo(() => calculateTextStats(material), [material]);
+
+  // Lazy-load PDF.js only when user actually uploads a PDF (never blocks initial startup)
+  const loadPdfJsOnDemand = (): Promise<any> => {
+    if (typeof window === 'undefined') return Promise.resolve(null);
+    if ((window as any).pdfjsLib) return Promise.resolve((window as any).pdfjsLib);
+    return new Promise((resolve) => {
+      const existing = document.querySelector('script[data-pdfjs-loader]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve((window as any).pdfjsLib || null), { once: true });
+        existing.addEventListener('error', () => resolve(null), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      script.async = true;
+      script.setAttribute('data-pdfjs-loader', 'true');
+      script.onload = () => resolve((window as any).pdfjsLib || null);
+      script.onerror = () => resolve(null);
+      document.head.appendChild(script);
+    });
+  };
 
   // High-speed client-side PDF extraction via PDF.js with server fallback
   const extractPdfText = async (file: File): Promise<{ text: string; pages: number; chars: number }> => {
-    // 1. Attempt Client-side PDF extraction via window.pdfjsLib for instant parsing
-    const pdfjs = (window as any).pdfjsLib;
+    // 1. Lazy-load client-side PDF.js only when needed
+    setUploadProgress('Loading PDF reader...');
+    const pdfjs = await loadPdfJsOnDemand();
     if (pdfjs) {
       try {
         setUploadProgress('Initializing client PDF parser...');
@@ -337,7 +339,6 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
         onUpdateMaterial?.(text, newSource);
         setQaResult(null);
         setTextOutput('');
-        setAiStoryboard(null);
       } catch (err: any) {
         setError(`Failed to read text file: ${err.message}`);
       }
@@ -345,63 +346,6 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
     // Reset file input so same file can be re-uploaded if desired
     if (e.target) e.target.value = '';
-  };
-
-  // Trigger AI Video Generation from uploaded material
-  const handleGenerateVideo = async () => {
-    if (!material.trim()) {
-      setError('Please upload or provide study material before generating a video.');
-      return;
-    }
-
-    setGeneratingVideo(true);
-    const activeModelDef = OPEN_SOURCE_VIDEO_MODELS.find((m) => m.id === selectedVideoModel) || OPEN_SOURCE_VIDEO_MODELS[0];
-    setVideoStatusMessage(`Synthesizing 3D cinematic scenes with ${activeModelDef.name}...`);
-    setError(null);
-
-    try {
-      const storedKey = safeGetStorageItem('gemini_api_key') || safeGetStorageItem('stoic_gemini_api_key') || '';
-      let remoteSuccess = false;
-
-      const res = await safeFetchJson<{ storyboard?: VideoStoryboard; modelUsed?: string }>(
-        '/api/gemini/video-generation',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          timeoutMs: 25000,
-          body: JSON.stringify({
-            material,
-            topic: question.trim() || undefined,
-            model: selectedVideoModel,
-            apiKey: storedKey || undefined,
-          }),
-        }
-      );
-
-      if (res.ok && res.data && res.data.storyboard) {
-        setAiStoryboard(res.data.storyboard);
-        setVideoStatusMessage(`Video successfully synthesized (${res.data.modelUsed || activeModelDef.name})`);
-        remoteSuccess = true;
-      }
-
-      if (!remoteSuccess) {
-        const trainedStoryboard = generateVisualStoryboard(material, question.trim() || undefined, selectedVideoModel);
-        setAiStoryboard(trainedStoryboard);
-        const busyHint =
-          res.isRateLimited || res.isServiceUnavailable || res.isTimeout
-            ? ` (${res.error} Using local synthesis)`
-            : '';
-        setVideoStatusMessage(`Video successfully synthesized with ${activeModelDef.name}${busyHint}`);
-      }
-      setError(null);
-    } catch (videoErr: any) {
-      console.error('Video generation error:', videoErr);
-      const fallbackStoryboard = generateVisualStoryboard(material, question.trim() || undefined, selectedVideoModel);
-      setAiStoryboard(fallbackStoryboard);
-      setVideoStatusMessage(`Video active with ${activeModelDef.name}`);
-    } finally {
-      setGeneratingVideo(false);
-    }
   };
 
   // Submit Grounded Q&A
@@ -668,37 +612,20 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
         )}
       </div>
 
-      {/* Multimodal Cognitive Learning Pathway (Dual-Coding Progression) */}
-      <div className="border border-zinc-200 rounded-xl p-3.5 bg-zinc-50 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs shadow-sm">
+      {/* Clean Study Pipeline Strip */}
+      <div className="border border-zinc-200 rounded-xl p-3.5 bg-zinc-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center font-bold text-xs shrink-0">
-            <Film className="w-4 h-4 text-rose-500" />
+          <div className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center shrink-0">
+            <BookOpen className="w-4 h-4" />
           </div>
           <div>
-            <div className="font-bold text-zinc-900 flex items-center gap-2">
-              <span>Scientific Multimodal Learning Pipeline</span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                Paivio Dual-Coding Science
-              </span>
+            <div className="font-bold text-zinc-900">
+              Grounded Physiotherapy &amp; Anatomy Tutor
             </div>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              1. Ingest Notes/PDF ➔ 2. Grounded Q&amp;A ➔ 3. First Principles &amp; Audio ➔ 4. 3D Visual Video Masterclass
+              1. Paste Notes or Upload PDF → 2. Cited Q&amp;A → 3. First Principles, ELI5 &amp; Audio
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => setMode('video')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-all ${
-              mode === 'video'
-                ? 'bg-rose-600 text-white'
-                : 'bg-black hover:bg-zinc-800 text-white'
-            }`}
-          >
-            <Film className="w-3.5 h-3.5 text-rose-300" />
-            <span>3D Visual Video Masterclass</span>
-          </button>
         </div>
       </div>
 
@@ -850,30 +777,18 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
         {/* Right Column: Q&A & Multi-Mode Tutor Execution (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          {/* Mode Switcher */}
-          <div className="border border-zinc-200 rounded-lg p-1.5 bg-white shadow-sm flex items-center gap-1 overflow-x-auto">
-            <button
-              onClick={() => setMode('video')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded text-xs font-semibold transition-colors shrink-0 ${
-                mode === 'video'
-                  ? 'bg-rose-600 text-white shadow-sm'
-                  : 'text-zinc-700 hover:text-rose-600 hover:bg-rose-50'
-              }`}
-            >
-              <Film className="w-3.5 h-3.5 text-rose-300" />
-              <span>3D Video Explanation</span>
-            </button>
-
+          {/* Mode Switcher — 2x2 grid on phones so zero tabs clip or scroll offscreen */}
+          <div className="border border-zinc-200 rounded-xl p-1.5 bg-white shadow-sm grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
             <button
               onClick={() => setMode('qa')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded text-xs font-medium transition-colors shrink-0 ${
+              className={`flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'qa'
                   ? 'bg-black text-white shadow-sm'
                   : 'text-zinc-600 hover:text-black hover:bg-zinc-100'
               }`}
             >
-              <Search className="w-3.5 h-3.5" />
-              <span>Grounded Q&A</span>
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Grounded Q&amp;A</span>
             </button>
 
             <button
@@ -881,14 +796,14 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 setMode('first_principles');
                 handleGenerateSynthesis('first_principles');
               }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded text-xs font-medium transition-colors shrink-0 ${
+              className={`flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'first_principles'
                   ? 'bg-black text-white shadow-sm'
                   : 'text-zinc-600 hover:text-black hover:bg-zinc-100'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>First Principles</span>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">First Principles</span>
             </button>
 
             <button
@@ -896,14 +811,14 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 setMode('simple');
                 handleGenerateSynthesis('simple');
               }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded text-xs font-medium transition-colors shrink-0 ${
+              className={`flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'simple'
                   ? 'bg-black text-white shadow-sm'
                   : 'text-zinc-600 hover:text-black hover:bg-zinc-100'
               }`}
             >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>ELI5 Simplified</span>
+              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">ELI5 Simple</span>
             </button>
 
             <button
@@ -911,135 +826,16 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 setMode('podcast');
                 handleGenerateSynthesis('podcast');
               }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded text-xs font-medium transition-colors shrink-0 ${
+              className={`flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'podcast'
                   ? 'bg-black text-white shadow-sm'
                   : 'text-zinc-600 hover:text-black hover:bg-zinc-100'
               }`}
             >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>Audio Podcast</span>
+              <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Audio Podcast</span>
             </button>
           </div>
-
-          {/* Mode: 3D Visual Video Explanation (YouTube Masterclass Level) */}
-          {mode === 'video' && (
-            <div className="space-y-4">
-              {/* Video Generation Controls Bar */}
-              <div className="border border-zinc-200 rounded-xl p-3.5 bg-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Film className="w-4 h-4 text-rose-600 shrink-0" />
-                  <div>
-                    <div className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
-                      <span>Video Generator:</span>
-                      <span className="font-mono text-[11px] bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">
-                        {currentStoryboard.generationModel || 'Veo Multimodal Engine'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Generates synchronized 3D cinematic scenes from your uploaded study notes.
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-300 rounded px-2 py-1">
-                    <Film className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                    <select
-                      value={selectedVideoModel}
-                      onChange={(e) => setSelectedVideoModel(e.target.value)}
-                      className="text-xs bg-transparent text-zinc-800 font-mono focus:outline-none cursor-pointer max-w-[210px] sm:max-w-[270px] truncate"
-                      title="Select GitHub Open-Source Video Model or Multimodal Engine"
-                    >
-                      <optgroup label="GitHub Open-Source Video Models">
-                        <option value="wan-2.1">Wan2.1 14B/1.3B (Wan-Video/Wan2.1)</option>
-                        <option value="hunyuan-video">HunyuanVideo 13B (Tencent/HunyuanVideo)</option>
-                        <option value="cogvideox-5b">CogVideoX-5B (THUDM/CogVideo)</option>
-                        <option value="ltx-video">LTX-Video (Lightricks/LTX-Video)</option>
-                        <option value="mochi-1">Mochi 1 (genmoai/models)</option>
-                        <option value="animatediff-v3">AnimateDiff v3 (guoyww/AnimateDiff)</option>
-                        <option value="manim-clinical">Manim Scientific (3b1b/manim)</option>
-                        <option value="procedural-3d-kinematics">STOIC 3D Spatial Kinematics (60 FPS Native)</option>
-                      </optgroup>
-                      <optgroup label="Multimodal Video Foundation Engines">
-                        <option value="veo-2.0-generate-001">Veo 2.0 Video Engine (Google)</option>
-                        <option value="gemini-3.8-flash">Gemini 3.8 Flash Video Director</option>
-                      </optgroup>
-                    </select>
-                  </div>
-
-                  <button
-                    onClick={handleGenerateVideo}
-                    disabled={generatingVideo || !material.trim()}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{generatingVideo ? 'Generating Video...' : 'Regenerate Video'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {videoStatusMessage && (
-                <div className="text-[11px] font-mono text-zinc-600 bg-zinc-50 border border-zinc-200 px-3 py-1.5 rounded-lg flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                  <span>{videoStatusMessage}</span>
-                </div>
-              )}
-
-              <VisualVideoPlayer
-                storyboard={currentStoryboard}
-                material={material}
-                onJumpToQuote={handleHighlightInMaterial}
-              />
-
-              {/* Storyboard Objectives & Pedagogical Blueprint */}
-              <div className="border border-zinc-200 rounded-xl p-4 bg-white shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-rose-600" />
-                    <h3 className="font-bold text-xs uppercase tracking-wider text-zinc-900">
-                      Cognitive Learning Objectives (Dual-Coding Model)
-                    </h3>
-                  </div>
-                  <span className="text-[11px] font-mono text-zinc-500">
-                    {currentStoryboard.scenes.length} Scenes • {currentStoryboard.totalDurationSeconds}s Runtime
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {currentStoryboard.learningObjectives.map((obj, i) => (
-                    <div key={i} className="flex items-start gap-2 p-2 rounded bg-zinc-50 border border-zinc-200 text-zinc-700">
-                      <span className="w-4 h-4 rounded-full bg-black text-white text-[10px] flex items-center justify-center shrink-0 font-bold">
-                        {i + 1}
-                      </span>
-                      <span className="leading-snug">{obj}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100 text-xs">
-                  <div className="flex items-center gap-2 text-zinc-600">
-                    <span className="font-bold text-zinc-900">Formulas Grounded in Notes:</span>
-                    {currentStoryboard.keyFormulas.map((f, i) => (
-                      <span key={i} className="font-mono bg-zinc-100 px-2 py-0.5 rounded border border-zinc-300 text-[11px] text-zinc-800">
-                        {f}
-                      </span>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      setMode('first_principles');
-                      handleGenerateSynthesis('first_principles');
-                    }}
-                    className="flex items-center gap-1 text-xs font-semibold text-zinc-900 hover:text-rose-600 transition-colors"
-                  >
-                    <span>Read Step-by-Step First Principles ➔</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Q&A Input Panel */}
           {mode === 'qa' && (
@@ -1048,7 +844,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                 Ask a question about the uploaded material:
               </label>
 
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={question}
@@ -1056,13 +852,13 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleAskQuestion();
                   }}
-                  placeholder="e.g. Which chamber is the thickest and where does it pump blood?"
-                  className="flex-1 text-xs px-3 py-2.5 rounded border border-zinc-200 focus:outline-none focus:border-black transition-colors"
+                  placeholder="Ask a question about your notes..."
+                  className="flex-1 text-sm sm:text-xs px-3 py-3 sm:py-2.5 rounded-lg border border-zinc-200 focus:outline-none focus:border-black transition-colors"
                 />
                 <button
                   onClick={handleAskQuestion}
                   disabled={loading}
-                  className="px-5 py-2.5 rounded bg-black text-white text-xs font-medium hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5 shrink-0"
+                  className="px-5 py-3 sm:py-2.5 min-h-[42px] rounded-lg bg-black text-white text-xs font-bold hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" />
                   <span>{loading ? 'Consulting Material...' : 'Ask AI'}</span>
@@ -1334,7 +1130,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
       {/* Reddit & 100 Anatomy Concepts Community Mnemonics Modal */}
       {showCommunityModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60">
           <div className="bg-white rounded-xl border border-zinc-200 shadow-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden">
             <div className="p-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
               <div className="flex items-center gap-2.5">
@@ -1449,7 +1245,7 @@ export const StoicTutor: React.FC<StoicTutorProps> = ({
 
       {/* Firecrawl Web & Reddit Ingestion Modal */}
       {showCrawlerModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60">
           <div className="bg-white rounded-xl border border-zinc-200 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
             <div className="p-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
               <div className="flex items-center gap-2.5">

@@ -108,35 +108,35 @@ export const PhysioStudyCardsModal: React.FC<PhysioStudyCardsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl border border-zinc-200 shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
         <div className="p-4 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-200 flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
               <Bookmark className="w-4 h-4 text-amber-700" />
             </div>
-            <div>
-              <h3 className="text-sm font-extrabold text-zinc-900">
-                Physio Study Cards (CozyNotes Style)
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold text-zinc-900 leading-snug">
+                Physio Study Cards
               </h3>
-              <p className="text-[11px] text-zinc-500">
-                Lightweight text &amp; tags only • {cards.length} saved locally
+              <p className="text-[11px] text-zinc-500 truncate">
+                {cards.length} saved locally
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setShowForm((prev) => !prev)}
-              className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              className="px-3 py-2 min-h-[36px] rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>{showForm ? 'Cancel' : 'New Card'}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-black hover:bg-zinc-200/70 cursor-pointer"
+              className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-black hover:bg-zinc-200/70 cursor-pointer"
               aria-label="Close study cards modal"
             >
               <X className="w-4 h-4" />

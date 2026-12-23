@@ -1,13 +1,16 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, Suspense, lazy } from 'react';
+import { loadSystemsMap, loadFemaleCatalog } from '../utils/anatomyAssetCache';
 import { ANATOMICAL_SYSTEMS, AnatomySystem, AnatomyPartDef } from '../utils/anatomyData';
 import { trackUserEvent } from '../utils/dataFlywheel';
-import { safeFetchJson } from '../utils/safeFetch';
 
-import {
-  AnatomyCanvas3D,
+import type {
   AnatomyCanvas3DHandle,
   AnatomicalLayerKey,
 } from './AnatomyCanvas3D';
+
+const AnatomyCanvas3D = lazy(() =>
+  import('./AnatomyCanvas3D').then((m) => ({ default: m.AnatomyCanvas3D }))
+);
 import {
   BodySex,
   FemaleCatalogEntry,
@@ -97,6 +100,7 @@ interface AnatomyExplorerProps {
   onSelectSystemForMCQ: (system: AnatomySystem) => void;
   onAskTutorWithTopic: (topic: string, material: string) => void;
   onPracticeMCQWithTopic?: (topic: string, material: string) => void;
+  onGuestPartTapped?: (partName: string) => void;
   syncToCloud?: boolean;
 }
 
@@ -107,6 +111,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   onSelectSystemForMCQ,
   onAskTutorWithTopic,
   onPracticeMCQWithTopic,
+  onGuestPartTapped,
   syncToCloud = false,
 }) => {
   const canvasRef = useRef<AnatomyCanvas3DHandle | null>(null);
@@ -115,6 +120,8 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   const [bodySex, setBodySex] = useState<BodySex>(
     system?.id === 'female_reproductive' ? 'female' : 'male'
   );
+  // Keep initial page load instant & 0 MB on phones: load WebGL + 3D models only on tap
+  const [viewerStarted, setViewerStarted] = useState<boolean>(false);
   const [selectedPart, setSelectedPart] = useState<AnatomyPartDef | null>(null);
   const [isolatedPartId, setIsolatedPartId] = useState<string | null>(null);
   const [explodedProgress, setExplodedProgress] = useState<number>(0);
@@ -130,24 +137,20 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   const [cardDraft, setCardDraft] = useState<PhysioCardDraft | null>(null);
   const [quickQuizOpen, setQuickQuizOpen] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>(
-    'All anatomical systems loaded successfully.'
+    'Tap "Open Interactive 3D Body" to load only the layers you need.'
   );
   const [structureQuery, setStructureQuery] = useState<string>('');
   const [structureLayerFilter, setStructureLayerFilter] = useState<'all' | AnatomicalLayerKey>('all');
   const [maleStructures, setMaleStructures] = useState<StructureIndexItem[]>([]);
   const [femaleStructures, setFemaleStructures] = useState<StructureIndexItem[]>([]);
 
-  // Load searchable structure index once for Male (systems.json) and Female (catalog.json)
+  // Load searchable structure index only after the user opens the 3D viewer (shared cache avoids double fetch)
   useEffect(() => {
+    if (!viewerStarted) return;
     let active = true;
-    const controller = new AbortController();
 
-    safeFetchJson<Record<string, string[]>>('/data/systems.json', {
-      timeoutMs: 12000,
-      signal: controller.signal,
-    })
-      .then((res) => {
-        const data = res.ok ? res.data : null;
+    loadSystemsMap()
+      .then((data) => {
         if (!active || !data || typeof data !== 'object') return;
         const items: StructureIndexItem[] = [];
         for (const [sysKey, list] of Object.entries(data)) {
@@ -177,13 +180,9 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
       })
       .catch(() => {});
 
-    safeFetchJson<FemaleCatalogEntry[]>('/models/female/catalog.json', {
-      timeoutMs: 12000,
-      signal: controller.signal,
-    })
-      .then((res) => {
-        const cat = res.ok && Array.isArray(res.data) ? res.data : null;
-        if (!active || !cat) return;
+    loadFemaleCatalog()
+      .then((cat) => {
+        if (!active || !Array.isArray(cat)) return;
         const catMap = new Map(cat.map((c) => [c.key, c]));
         const items: StructureIndexItem[] = cat
           .filter((c) => c.sex !== 'male')
@@ -203,9 +202,8 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
 
     return () => {
       active = false;
-      controller.abort();
     };
-  }, []);
+  }, [viewerStarted]);
 
   const filteredStructures = useMemo(() => {
     const source = bodySex === 'female' ? femaleStructures : maleStructures;
@@ -229,6 +227,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
     setIsolatedPartId(null);
     setActiveLayers((prev) => (prev[item.layer] ? prev : { ...prev, [item.layer]: true }));
     canvasRef.current?.focusStructure(item.id, item.layer);
+    onGuestPartTapped?.(item.label);
   };
 
   // Track 3D Anatomy exploration into the Algorithmic Data Flywheel
@@ -248,16 +247,20 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
     }
   }, [system?.id]);
 
-  // Default strictly to Physiotherapy MSK & Neuromuscular layers (no visceral/organ clutter)
-  const [activeLayers, setActiveLayers] = useState<Record<AnatomicalLayerKey, boolean>>({
-    skin: false,
-    muscles: true,
-    skeleton: true,
-    organs: false,
-    nervous: true,
-    circulatory: false,
-    lymphatic: false,
-    joints: true,
+  // Default to lighter Skeleton + Joints on phones (2.6 MB vs 10.6 MB) so 3D opens fast without stalling;
+  // users can tap Muscles, Nerves, or All MSK anytime to load more layers one at a time.
+  const [activeLayers, setActiveLayers] = useState<Record<AnatomicalLayerKey, boolean>>(() => {
+    const isPhone = typeof window !== 'undefined' && window.innerWidth < 768;
+    return {
+      skin: false,
+      muscles: !isPhone,
+      skeleton: true,
+      organs: false,
+      nervous: !isPhone,
+      circulatory: false,
+      lymphatic: false,
+      joints: true,
+    };
   });
 
   // Auto-align body model when user navigates into female/male reproductive systems externally
@@ -415,24 +418,24 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
   };
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
-      {/* Top Header Card: Minimalist Monochrome Style */}
-      <div className="border border-zinc-200 rounded-xl p-4 bg-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-3 sm:space-y-4 max-w-7xl mx-auto">
+      {/* Top Header Card: Compact on phones so the 3D viewer CTA sits above the fold */}
+      <div className="border border-zinc-200 rounded-xl p-3 sm:p-4 bg-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-black text-white text-[11px] font-mono uppercase tracking-wider">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-black text-white text-[10px] sm:text-[11px] font-mono uppercase tracking-wider">
             <Box className="w-3.5 h-3.5" />
-            <span>Physiotherapy 3D MSK &amp; Neuro Atlas</span>
+            <span>Physiotherapy 3D Atlas</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900">
+          <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-zinc-900 leading-tight">
             Interactive 3D Physiotherapy Atlas
           </h1>
-          <p className="text-xs text-zinc-600 max-w-2xl leading-relaxed">
+          <p className="hidden sm:block text-xs text-zinc-600 max-w-2xl leading-relaxed">
             Musculoskeletal &amp; neuromuscular layers, exploded disassembly, muscle peeling, special tests, and C4–S2 dermatomes.
           </p>
         </div>
 
         {/* Global Quick Action Buttons + Male / Female Body Switcher */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div
             role="radiogroup"
             aria-label="Anatomical Body Model"
@@ -443,7 +446,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               role="radio"
               aria-checked={bodySex === 'male'}
               onClick={() => handleSelectBodySex('male')}
-              className={`px-2.5 py-1.5 rounded-md flex items-center gap-1 transition-all ${
+              className={`px-3 py-1.5 min-h-[36px] rounded-md flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                 bodySex === 'male'
                   ? 'bg-black text-white shadow-xs'
                   : 'text-zinc-600 hover:text-black'
@@ -451,14 +454,14 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               title="Adult Male Whole Body (Z-Anatomy)"
             >
               <User className="w-3.5 h-3.5 shrink-0" />
-              <span>Male Body</span>
+              <span>Male</span>
             </button>
             <button
               type="button"
               role="radio"
               aria-checked={bodySex === 'female'}
               onClick={() => handleSelectBodySex('female')}
-              className={`px-2.5 py-1.5 rounded-md flex items-center gap-1 transition-all ${
+              className={`px-3 py-1.5 min-h-[36px] rounded-md flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                 bodySex === 'female'
                   ? 'bg-rose-600 text-white shadow-xs'
                   : 'text-zinc-600 hover:text-black'
@@ -466,7 +469,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               title="Adult Female Whole Body (Human Reference Atlas + BodyParts3D)"
             >
               <User className="w-3.5 h-3.5 shrink-0" />
-              <span>Female Body</span>
+              <span>Female</span>
             </button>
           </div>
 
@@ -478,10 +481,10 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   `${selectedPart.name} (${selectedPart.latinName})\nSystem: ${selectedPart.layer}\nClinical Role: ${selectedPart.description}\nUSMLE Pearl: ${selectedPart.highYieldFact}`
                 )
               }
-              className="px-3.5 py-2 rounded bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+              className="px-3 py-2 min-h-[36px] rounded-lg bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Ask AI Tutor about {selectedPart.name}</span>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate max-w-[180px] sm:max-w-none">Ask AI: {selectedPart.name}</span>
             </button>
           ) : (
             <button
@@ -491,10 +494,10 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   'Systemic Human Anatomy:\n- Skeletal framework supports viscera and muscular insertions\n- Circulatory and nervous trees coordinate metabolic function\n- Visceral organs fit within the thoracic cage and abdominopelvic cavity'
                 )
               }
-              className="px-3.5 py-2 rounded bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+              className="px-3 py-2 min-h-[36px] rounded-lg bg-black hover:bg-zinc-800 text-white font-medium text-xs flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Ask AI Tutor</span>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>AI Tutor</span>
             </button>
           )}
 
@@ -504,11 +507,11 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               setHighlightRoots([]);
               setNeuroDrawerOpen(true);
             }}
-            className="px-3 py-2 rounded border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2 min-h-[36px] rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             title="C4–S2 Dermatomes, Myotomes & Reflexes Quick-Lookup"
           >
-            <Zap className="w-3.5 h-3.5 text-violet-700" />
-            <span>C4–S2 Roots</span>
+            <Zap className="w-3.5 h-3.5 text-violet-700 shrink-0" />
+            <span>C4–S2</span>
           </button>
 
           <button
@@ -517,37 +520,37 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               setCardDraft(null);
               setStudyCardsOpen(true);
             }}
-            className="px-3 py-2 rounded border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2 min-h-[36px] rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             title="CozyNotes-style Physio Study Cards"
           >
-            <Bookmark className="w-3.5 h-3.5 text-amber-700" />
-            <span>Study Cards</span>
+            <Bookmark className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>Cards</span>
           </button>
 
           <button
             type="button"
             onClick={() => setQuickQuizOpen(true)}
-            className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            className="px-3 py-2 min-h-[36px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
             title="Offline Muscle-Action & Special-Test Rapid-Fire Quiz"
           >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Quick Quiz</span>
+            <Activity className="w-3.5 h-3.5 shrink-0" />
+            <span>Quiz</span>
           </button>
 
           <button
             onClick={handleShowCompleteBody}
-            className="px-3 py-2 rounded border border-zinc-300 hover:border-black text-zinc-900 hover:bg-zinc-50 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3 py-2 min-h-[36px] rounded-lg border border-zinc-300 hover:border-black text-zinc-900 hover:bg-zinc-50 font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <RotateCw className="w-3.5 h-3.5 text-black" />
+            <RotateCw className="w-3.5 h-3.5 text-black shrink-0" />
             <span>Reset</span>
           </button>
         </div>
       </div>
 
-      {/* Physiotherapy System & Clinical Region Filter Strip */}
-      <div className="bg-white border border-zinc-200 rounded-xl p-3 shadow-xs space-y-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
+      {/* Physiotherapy System & Clinical Region Filter Strip (single-row swipe on phones so 3D stays above the fold) */}
+      <div className="bg-white border border-zinc-200 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2 text-xs">
+        <div className="flex sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-0.5 flex items-center gap-1">
             <Layers className="w-3 h-3" />
             <span>System:</span>
           </span>
@@ -558,7 +561,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 key={sf.id}
                 type="button"
                 onClick={() => handleSelectPhysioSystem(sf.id)}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 min-h-[36px] rounded-lg font-semibold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   isActive
                     ? 'bg-black text-white shadow-xs'
                     : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
@@ -571,8 +574,8 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-100">
-          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1 flex items-center gap-1">
+        <div className="flex sm:flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-100 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-0.5 flex items-center gap-1">
             <MapPin className="w-3 h-3" />
             <span>Region:</span>
           </span>
@@ -583,7 +586,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 key={reg.id}
                 type="button"
                 onClick={() => handleSelectRegion(reg.id)}
-                className={`px-2.5 py-1 rounded-full font-semibold transition-all shrink-0 cursor-pointer border ${
+                className={`px-3 py-1.5 min-h-[36px] rounded-full font-semibold transition-all shrink-0 cursor-pointer border whitespace-nowrap ${
                   isActive
                     ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
                     : 'bg-zinc-50 hover:bg-sky-50 text-zinc-700 border-zinc-200 hover:border-sky-300'
@@ -598,28 +601,74 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
 
       {/* Main Container: 3D Viewer + Sidebar Matching User HTML Reference */}
       <div className="flex flex-col lg:flex-row gap-4 items-stretch">
-        {/* 3D Viewer Canvas */}
+        {/* 3D Viewer Canvas (lazy-loaded on tap so phones stay fast & never freeze) */}
         <div className="flex-1 min-w-0">
-          <AnatomyCanvas3D
-            ref={canvasRef}
-            system={system}
-            bodySex={bodySex}
-            onSelectPart={setSelectedPart}
-            selectedPart={selectedPart}
-            explodedProgress={explodedProgress}
-            onExplodedProgressChange={setExplodedProgress}
-            activeLayers={activeLayers}
-            renderMode={renderMode}
-            onStatusUpdate={setStatusMessage}
-            isolatedPartId={isolatedPartId}
-            onIsolatePart={setIsolatedPartId}
-            showPartLabels={showPartLabels}
-            onTogglePartLabels={setShowPartLabels}
-            superficialOpacity={superficialOpacity}
-            peelSuperficial={peelSuperficial}
-            regionFilter={regionFilter}
-            onOpenDetails={handleOpenDetails}
-          />
+          {viewerStarted ? (
+            <Suspense
+              fallback={
+                <div className="w-full h-[360px] sm:h-[480px] md:h-[600px] rounded-xl bg-[#080d16] border border-zinc-300 flex flex-col items-center justify-center gap-3 text-white p-6 text-center">
+                  <div className="w-8 h-8 rounded-full border-2 border-zinc-600 border-t-white animate-spin" />
+                  <div className="text-sm font-bold">Loading 3D Body Viewer...</div>
+                  <p className="text-xs text-zinc-400 max-w-xs">
+                    Only the layers you need are loaded to keep your device smooth.
+                  </p>
+                </div>
+              }
+            >
+              <AnatomyCanvas3D
+                ref={canvasRef}
+                system={system}
+                bodySex={bodySex}
+                onSelectPart={(part) => {
+                  setSelectedPart(part);
+                  if (part?.name) {
+                    onGuestPartTapped?.(part.name);
+                  }
+                }}
+                selectedPart={selectedPart}
+                explodedProgress={explodedProgress}
+                onExplodedProgressChange={setExplodedProgress}
+                activeLayers={activeLayers}
+                renderMode={renderMode}
+                onStatusUpdate={setStatusMessage}
+                isolatedPartId={isolatedPartId}
+                onIsolatePart={setIsolatedPartId}
+                showPartLabels={showPartLabels}
+                onTogglePartLabels={setShowPartLabels}
+                superficialOpacity={superficialOpacity}
+                peelSuperficial={peelSuperficial}
+                regionFilter={regionFilter}
+                onOpenDetails={handleOpenDetails}
+              />
+            </Suspense>
+          ) : (
+            <div className="w-full h-[300px] sm:h-[460px] md:h-[540px] rounded-xl bg-[#0b1220] border border-zinc-300 flex flex-col items-center justify-center gap-3 sm:gap-4 p-5 sm:p-6 text-center text-white">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
+                <Box className="w-6 h-6 sm:w-7 sm:h-7 text-sky-400" />
+              </div>
+              <div className="space-y-1.5 max-w-sm">
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight">
+                  Interactive 3D Body Atlas
+                </h2>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  Paused on startup so the app opens fast and saves mobile data. Tap below to explore bones, muscles, joints, and nerves in 3D.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewerStarted(true);
+                }}
+                className="px-5 py-3 min-h-[44px] rounded-xl bg-white hover:bg-sky-100 text-zinc-950 font-bold text-sm flex items-center gap-2 transition-colors shadow-sm cursor-pointer"
+              >
+                <Box className="w-4 h-4" />
+                <span>Open Interactive 3D Body</span>
+              </button>
+              <p className="text-[11px] text-zinc-400">
+                Starts light on phones (Skeleton &amp; Joints first). Tap any layer to add more.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Sidebar Matching User's Exact Layout & Sections */}
@@ -663,27 +712,27 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
               </div>
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={structureQuery}
                   onChange={(e) => setStructureQuery(e.target.value)}
                   placeholder="Search muscle, bone, organ..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-black focus:bg-white transition-colors"
+                  className="w-full pl-9 pr-8 py-2.5 sm:py-2 text-sm sm:text-xs bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-black focus:bg-white transition-colors"
                 />
                 {structureQuery && (
                   <button
                     type="button"
                     onClick={() => setStructureQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-black"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-black cursor-pointer"
                     aria-label="Clear structure search"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-1 flex-wrap text-[10px] font-semibold">
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold">
                 {(
                   [
                     ['all', 'All'],
@@ -698,10 +747,10 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                     key={key}
                     type="button"
                     onClick={() => setStructureLayerFilter(key)}
-                    className={`px-2 py-0.5 rounded transition-colors ${
+                    className={`px-2.5 py-1.5 min-h-[36px] rounded-lg transition-colors cursor-pointer ${
                       structureLayerFilter === key
                         ? 'bg-black text-white'
-                        : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
                     }`}
                   >
                     {label}
@@ -720,7 +769,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         key={`${item.layer}-${item.id}`}
                         type="button"
                         onClick={() => handlePickStructureFromIndex(item)}
-                        className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between gap-2 transition-colors ${
+                        className={`w-full px-2.5 py-2 min-h-[36px] text-left text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           isPicked
                             ? 'bg-black text-white font-semibold'
                             : 'hover:bg-zinc-100 text-zinc-800'
@@ -748,13 +797,14 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
             </div>
 
             {/* Anatomical Systems Layer Checkboxes */}
-            <div className="section space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="section space-y-2.5">
+              <div className="flex flex-col gap-2">
                 <h3 className="text-xs font-bold text-zinc-700 uppercase tracking-wider">
                   Anatomical Systems
                 </h3>
-                <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+                <div className="grid grid-cols-4 gap-1.5 text-[11px]">
                   <button
+                    type="button"
                     onClick={() =>
                       setActiveLayers({
                         skin: false,
@@ -767,13 +817,13 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         joints: true,
                       })
                     }
-                    className="text-zinc-800 hover:text-black font-bold px-1.5 py-0.5 rounded bg-zinc-100 hover:bg-zinc-200"
+                    className="text-zinc-800 hover:text-black font-bold px-2 py-1.5 min-h-[34px] rounded-lg bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 whitespace-nowrap cursor-pointer"
                     title="Isolate complete skeletal system and articulatory joints"
                   >
                     Skeleton
                   </button>
-                  <span className="text-zinc-300">•</span>
                   <button
+                    type="button"
                     onClick={() =>
                       setActiveLayers({
                         skin: bodySex === 'female',
@@ -786,13 +836,13 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         joints: false,
                       })
                     }
-                    className="text-zinc-700 hover:text-black font-semibold"
+                    className="text-zinc-700 hover:text-black font-semibold px-2 py-1.5 min-h-[34px] rounded-lg bg-zinc-50 hover:bg-zinc-200 border border-zinc-200 whitespace-nowrap cursor-pointer"
                     title="Display muscular, visceral organ, and neurovascular systems"
                   >
                     Body
                   </button>
-                  <span className="text-zinc-300">•</span>
                   <button
+                    type="button"
                     onClick={() =>
                       setActiveLayers({
                         skin: bodySex === 'female',
@@ -805,12 +855,12 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         joints: true,
                       })
                     }
-                    className="text-zinc-500 hover:text-black font-medium"
+                    className="text-zinc-600 hover:text-black font-semibold px-2 py-1.5 min-h-[34px] rounded-lg bg-zinc-50 hover:bg-zinc-200 border border-zinc-200 whitespace-nowrap cursor-pointer"
                   >
                     All On
                   </button>
-                  <span className="text-zinc-300">•</span>
                   <button
+                    type="button"
                     onClick={() =>
                       setActiveLayers({
                         skin: false,
@@ -823,7 +873,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                         joints: false,
                       })
                     }
-                    className="text-zinc-500 hover:text-black font-medium"
+                    className="text-zinc-600 hover:text-black font-semibold px-2 py-1.5 min-h-[34px] rounded-lg bg-zinc-50 hover:bg-zinc-200 border border-zinc-200 whitespace-nowrap cursor-pointer"
                   >
                     All Off
                   </button>
@@ -936,14 +986,14 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   <button
                     onClick={handleIsolateSelected}
                     disabled={!selectedPart}
-                    className="py-1.5 px-2.5 border border-zinc-300 hover:border-black text-zinc-800 disabled:opacity-40 disabled:pointer-events-none hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-colors"
+                    className="py-2.5 px-2.5 min-h-[38px] border border-zinc-300 hover:border-black text-zinc-800 disabled:opacity-40 disabled:pointer-events-none hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Isolate Selected
                   </button>
 
                   <button
                     onClick={handleShowAllStructures}
-                    className="py-1.5 px-2.5 border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-colors"
+                    className="py-2.5 px-2.5 min-h-[38px] border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-50 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Show All Structures
                   </button>
@@ -952,7 +1002,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 {/* 3D Part Names & Labels Visibility Toggle */}
                 <button
                   onClick={() => setShowPartLabels(!showPartLabels)}
-                  className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-between border transition-all ${
+                  className={`w-full py-2.5 px-3 min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-between border transition-all cursor-pointer ${
                     showPartLabels
                       ? 'bg-sky-50 border-sky-300 text-sky-900 font-bold shadow-xs'
                       : 'bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100'
@@ -1013,7 +1063,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 <button
                   type="button"
                   onClick={() => setPeelSuperficial((prev) => !prev)}
-                  className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                  className={`w-full py-2.5 px-3 min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
                     peelSuperficial
                       ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
                       : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-800 border-zinc-200'
@@ -1031,7 +1081,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                 <div className="grid grid-cols-3 gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200 text-xs font-semibold">
                   <button
                     onClick={() => handleSetRenderMode('realistic')}
-                    className={`py-1 rounded transition-colors ${
+                    className={`py-2 min-h-[34px] rounded transition-colors cursor-pointer ${
                       renderMode === 'realistic'
                         ? 'bg-black text-white shadow-sm'
                         : 'text-zinc-600 hover:text-black'
@@ -1041,7 +1091,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   </button>
                   <button
                     onClick={() => handleSetRenderMode('xray')}
-                    className={`py-1 rounded transition-colors ${
+                    className={`py-2 min-h-[34px] rounded transition-colors cursor-pointer ${
                       renderMode === 'xray'
                         ? 'bg-black text-white shadow-sm'
                         : 'text-zinc-600 hover:text-black'
@@ -1051,7 +1101,7 @@ export const AnatomyExplorer: React.FC<AnatomyExplorerProps> = ({
                   </button>
                   <button
                     onClick={() => handleSetRenderMode('wireframe')}
-                    className={`py-1 rounded transition-colors ${
+                    className={`py-2 min-h-[34px] rounded transition-colors cursor-pointer ${
                       renderMode === 'wireframe'
                         ? 'bg-black text-white shadow-sm'
                         : 'text-zinc-600 hover:text-black'

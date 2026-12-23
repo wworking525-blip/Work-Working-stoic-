@@ -4,7 +4,13 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { safeFetchJson } from '../utils/safeFetch';
+import {
+  loadSystemsMap,
+  loadLexiconMap,
+  loadDefinitionsMap,
+  loadTa2Dictionary,
+  loadFemaleCatalog,
+} from '../utils/anatomyAssetCache';
 import { AnatomyPartDef, AnatomySystem } from '../utils/anatomyData';
 import { lookupMaleTa2Entry } from '../utils/anatomyTA2Aliases';
 import {
@@ -280,46 +286,68 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     const explodedProgressRef = useRef(explodedProgress);
     explodedProgressRef.current = explodedProgress;
 
-    // Fluid frame-demand queue to prevent viewport stalling / stickiness
+    // Fluid demand-driven render loop (sleeps completely at 0% GPU/CPU when idle)
     const framesToRenderRef = useRef<number>(0);
-    const requestFrames = useCallback((count = 45) => {
+    const wakeRenderLoopRef = useRef<(() => void) | null>(null);
+    const requestFrames = useCallback((count = 30) => {
       framesToRenderRef.current = Math.max(framesToRenderRef.current, count);
+      wakeRenderLoopRef.current?.();
     }, []);
 
     const triggerRender = useCallback(() => {
-      requestFrames(5);
-      if (!contextLostRef.current && rendererRef.current && sceneRef.current && cameraRef.current) {
-        rendererRef.current.render(sceneRef.current, cameraRef.current);
-      }
+      requestFrames(2);
     }, [requestFrames]);
 
-    // Load medical dictionaries once on mount
+    // Scratch math objects reused inside updateLabels() to avoid per-frame GC stalls
+    const scratchFrustumRef = useRef<THREE.Frustum | null>(null);
+    const scratchProjMatrixRef = useRef<THREE.Matrix4 | null>(null);
+    const scratchWorldPosRef = useRef<THREE.Vector3 | null>(null);
+    const scratchScreenPosRef = useRef<THREE.Vector3 | null>(null);
+    const lastLabelUpdateRef = useRef<number>(0);
+    const labelTrailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Lazy dictionary loaders so 4.2 MB of definitions/TA2 JSON never blocks opening the 3D viewer
+    const heavyDictsLoadedRef = useRef<boolean>(false);
+    const heavyDictsLoadingRef = useRef<boolean>(false);
+
+    // Load only tiny metadata dictionaries initially via shared cache; defer heavy JSON until user taps a part
     useEffect(() => {
       let isMounted = true;
-      const catalogController = new AbortController();
-      const controller = new AbortController();
-      async function loadData() {
-        try {
-          const [defsRes, lexRes, sysRes, ta2Res] = await Promise.all([
-            safeFetchJson<Record<string, string>>('/data/definitions.json', { timeoutMs: 12000, signal: controller.signal }),
-            safeFetchJson<Record<string, { la?: string; official?: boolean }>>('/data/lexicon.json', { timeoutMs: 12000, signal: controller.signal }),
-            safeFetchJson<Record<string, string[]>>('/data/systems.json', { timeoutMs: 12000, signal: controller.signal }),
-            safeFetchJson<Record<string, { id?: string; en?: string; la?: string; fr?: string; es?: string; pt?: string; it?: string }>>('/data/ta2_dictionary.json', { timeoutMs: 12000, signal: controller.signal }),
-          ]);
+      Promise.all([loadLexiconMap(), loadSystemsMap()])
+        .then(([lexData, sysData]) => {
           if (!isMounted) return;
-          if (defsRes.ok && defsRes.data) definitionsRef.current = defsRes.data;
-          if (lexRes.ok && lexRes.data) lexiconRef.current = lexRes.data;
-          if (sysRes.ok && sysRes.data) systemsMapRef.current = sysRes.data;
-          if (ta2Res.ok && ta2Res.data) ta2DictionaryRef.current = ta2Res.data;
-        } catch (err) {
-          console.warn('Could not load anatomical definitions JSON:', err);
-        }
-      }
-      loadData();
+          if (lexData) lexiconRef.current = lexData;
+          if (sysData) systemsMapRef.current = sysData;
+        })
+        .catch(() => {});
       return () => {
         isMounted = false;
-        controller.abort();
       };
+    }, []);
+
+    const ensureHeavyDictionariesLoaded = useCallback(() => {
+      if (heavyDictsLoadedRef.current || heavyDictsLoadingRef.current) return;
+      heavyDictsLoadingRef.current = true;
+      Promise.all([loadDefinitionsMap(), loadTa2Dictionary()])
+        .then(([defsData, ta2Data]) => {
+          if (defsData) definitionsRef.current = defsData;
+          if (ta2Data) ta2DictionaryRef.current = ta2Data;
+          heavyDictsLoadedRef.current = true;
+          // Refresh currently selected part with rich TA2 & definition metadata if still selected
+          const current = selectedPartRef.current;
+          if (current) {
+            const match = meshesRef.current.find(
+              (m) => m.name === current.id || m.userData.originalName === current.id
+            );
+            const resolvedLayer = (match?.userData.layer as AnatomicalLayerKey) || 'muscles';
+            const refreshed = getPartDossierInfoRef.current(current.id, resolvedLayer);
+            onSelectPartRef.current(refreshed);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          heavyDictsLoadingRef.current = false;
+        });
     }, []);
 
     // Clean name helper
@@ -335,7 +363,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         .trim();
     }, []);
 
-    // Adaptive Zoom 3D Part Labels Projection Engine
+    // Adaptive Zoom 3D Part Labels Projection Engine (zero-allocation + diffed state updates)
     const updateLabels = useCallback(() => {
       if (!showPartLabelsRef.current) {
         setPartLabels((prev) => (prev.length > 0 ? [] : prev));
@@ -352,19 +380,29 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
 
       const cameraTarget = controls ? controls.target : BODY_CENTER;
       const cameraDist = camera.position.distanceTo(cameraTarget);
+      const isNarrow = width < 640;
 
-      // Frustum calculation
-      const frustum = new THREE.Frustum();
-      const projScreenMatrix = new THREE.Matrix4();
+      // Reuse scratch math objects to prevent GC pauses during orbit/pinch
+      const frustum = scratchFrustumRef.current || (scratchFrustumRef.current = new THREE.Frustum());
+      const projScreenMatrix = scratchProjMatrixRef.current || (scratchProjMatrixRef.current = new THREE.Matrix4());
+      const worldPos = scratchWorldPosRef.current || (scratchWorldPosRef.current = new THREE.Vector3());
+      const screenPos = scratchScreenPosRef.current || (scratchScreenPosRef.current = new THREE.Vector3());
+
       projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(projScreenMatrix);
 
-      // Dynamic density scaling based on zoom distance
-      // When zoomed in close (< 1.6m), reveal ALL visible parts in view with tight screen spacing!
       const isCloseZoom = cameraDist < 1.65;
       const isMidZoom = cameraDist < 2.85;
-      const maxLabels = isCloseZoom ? 28 : isMidZoom ? 14 : 8;
-      const minScreenDist = isCloseZoom ? 64 : isMidZoom ? 96 : 120;
+      const maxLabels = isNarrow
+        ? isCloseZoom ? 10 : isMidZoom ? 6 : 5
+        : isCloseZoom ? 24 : isMidZoom ? 14 : 8;
+      const minScreenDist = isNarrow
+        ? isCloseZoom ? 84 : 112
+        : isCloseZoom ? 68 : isMidZoom ? 96 : 120;
+
+      const curExplode = explodedProgressRef.current;
+      const selPart = selectedPartRef.current;
+      const curActiveLayers = activeLayersRef.current;
 
       const candidates: {
         id: string;
@@ -382,22 +420,20 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         const mesh = meshes[i];
         if (!mesh.visible) continue;
         const layerId = (mesh.userData.layer as AnatomicalLayerKey) || 'muscles';
-        if (activeLayersRef.current[layerId] === false) continue;
+        if (curActiveLayers[layerId] === false) continue;
 
         const rawName = (mesh.userData.originalName as string) || mesh.name || 'Structure';
         if (/^\?/.test(rawName.trim())) continue;
         const cleaned = cleanMeshName(rawName);
         if (!cleaned || /^\?/.test(cleaned)) continue;
         const isSelected = Boolean(
-          selectedPartRef.current &&
-            (mesh.name === selectedPartRef.current.id ||
-              rawName === selectedPartRef.current.id ||
-              cleaned === selectedPartRef.current.name)
+          selPart &&
+            (mesh.name === selPart.id ||
+              rawName === selPart.id ||
+              cleaned === selPart.name)
         );
-        // Avoid floating a generic "Skin" label across the torso unless explicitly selected
         if (layerId === 'skin' && !isSelected) continue;
 
-        // Retrieve or compute local center
         if (!mesh.userData.localCenter) {
           if (mesh.geometry) {
             if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
@@ -408,24 +444,23 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           }
         }
 
-        const worldPos = mesh.userData.localCenter.clone();
+        worldPos.copy(mesh.userData.localCenter as THREE.Vector3);
         mesh.localToWorld(worldPos);
 
-        // Apply exploded vector if applicable
-        if (explodedProgress > 0 && meshWorldRadialDirRef.current.has(mesh)) {
+        if (curExplode > 0 && meshWorldRadialDirRef.current.has(mesh)) {
           const rad = meshWorldRadialDirRef.current.get(mesh)!;
-          worldPos.addScaledVector(rad, explodedProgress * 0.85);
+          worldPos.addScaledVector(rad, curExplode * 0.85);
         }
 
         if (!frustum.containsPoint(worldPos)) continue;
 
-        const screenPos = worldPos.clone().project(camera);
-        if (screenPos.z >= 1.0) continue; // Behind camera plane
+        screenPos.copy(worldPos).project(camera);
+        if (screenPos.z >= 1.0) continue;
 
         const screenX = (screenPos.x * 0.5 + 0.5) * width;
         const screenY = (-(screenPos.y * 0.5) + 0.5) * height;
 
-        if (screenX < 24 || screenX > width - 24 || screenY < 24 || screenY > height - 24) continue;
+        if (screenX < 28 || screenX > width - 28 || screenY < 56 || screenY > height - 38) continue;
 
         let color = '#38bdf8';
         if (layerId === 'skeleton') color = '#fbbf24';
@@ -450,15 +485,13 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         });
       }
 
-      // Prioritize selected part and parts closer to the camera
       candidates.sort((a, b) => {
         if (a.isSelected) return -1;
         if (b.isSelected) return 1;
         return a.distToCamera - b.distToCamera;
       });
 
-      // Filter overlapping labels on screen
-      const chosen: typeof candidates = [];
+      const chosen: ProjectedPartLabel[] = [];
       for (const cand of candidates) {
         if (chosen.length >= maxLabels) break;
         if (cand.isSelected) {
@@ -466,9 +499,10 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           continue;
         }
         let overlaps = false;
+        const minDX = isNarrow ? 120 : minScreenDist;
+        const minDY = isNarrow ? 34 : 28;
         for (const ch of chosen) {
-          const d = Math.hypot(cand.x - ch.x, cand.y - ch.y);
-          if (d < minScreenDist) {
+          if (Math.abs(cand.x - ch.x) < minDX && Math.abs(cand.y - ch.y) < minDY) {
             overlaps = true;
             break;
           }
@@ -478,8 +512,29 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         }
       }
 
-      setPartLabels(chosen);
-    }, [cleanMeshName, explodedProgress]);
+      // Skip React state updates if labels & positions didn't meaningfully change
+      setPartLabels((prev) => {
+        if (prev.length === chosen.length) {
+          let same = true;
+          for (let i = 0; i < prev.length; i++) {
+            const p = prev[i];
+            const c = chosen[i];
+            if (
+              p.id !== c.id ||
+              p.layer !== c.layer ||
+              p.isSelected !== c.isSelected ||
+              Math.abs(p.x - c.x) >= 2 ||
+              Math.abs(p.y - c.y) >= 2
+            ) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        return chosen;
+      });
+    }, [cleanMeshName]);
 
     const updateLabelsRef = useRef(updateLabels);
     updateLabelsRef.current = updateLabels;
@@ -487,7 +542,26 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
     const labelRafRef = useRef<number | null>(null);
     const scheduleUpdateLabels = useCallback(() => {
       if (!showPartLabelsRef.current) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsed = now - lastLabelUpdateRef.current;
+      // Throttle label projection to ~8 fps during rapid orbit/pinch so phones never lag
+      if (elapsed < 120) {
+        if (!labelTrailingTimerRef.current) {
+          labelTrailingTimerRef.current = setTimeout(() => {
+            labelTrailingTimerRef.current = null;
+            lastLabelUpdateRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (labelRafRef.current === null) {
+              labelRafRef.current = requestAnimationFrame(() => {
+                labelRafRef.current = null;
+                updateLabelsRef.current();
+              });
+            }
+          }, 125 - elapsed);
+        }
+        return;
+      }
       if (labelRafRef.current !== null) return;
+      lastLabelUpdateRef.current = now;
       labelRafRef.current = requestAnimationFrame(() => {
         labelRafRef.current = null;
         updateLabelsRef.current();
@@ -739,6 +813,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         if (match) {
           pendingFocusRef.current = null;
           match.visible = true;
+          ensureHeavyDictionariesLoaded();
           const resolvedLayer = (match.userData.layer as AnatomicalLayerKey) || layerId || 'muscles';
           const dossierName = (match.userData.originalName as string) || match.name;
           const dossier = getPartDossierInfoRef.current(dossierName, resolvedLayer);
@@ -880,7 +955,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       sceneRef.current = scene;
 
       const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
-      camera.position.set(0, 0.95, DEFAULT_CAMERA_DIST);
+      const initialDist = width < 500 ? DEFAULT_CAMERA_DIST * 1.18 : DEFAULT_CAMERA_DIST;
+      camera.position.set(0, 0.95, initialDist);
       cameraRef.current = camera;
 
       let renderer: THREE.WebGLRenderer;
@@ -955,16 +1031,35 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       masterGroupRef.current = masterGroup;
       scene.add(masterGroup);
 
-      // Pointer click detection & Raycasting
+      // Multi-touch-safe pointer click detection & Raycasting (prevents pinch-to-zoom from selecting/freezing)
+      const activePointers = new Map<number, { x: number; y: number }>();
+      let wasMultiTouch = false;
       let startPos = { x: 0, y: 0 };
-      const handlePointerDown = (e: MouseEvent) => {
-        startPos = { x: e.clientX, y: e.clientY };
+
+      const handlePointerDown = (e: PointerEvent) => {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size >= 2) {
+          wasMultiTouch = true;
+        } else {
+          wasMultiTouch = false;
+          startPos = { x: e.clientX, y: e.clientY };
+        }
       };
 
-      const handlePointerUp = (e: MouseEvent) => {
-        if (contextLostRef.current) return;
+      const handlePointerCancel = (e: PointerEvent) => {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) wasMultiTouch = false;
+      };
+
+      const handlePointerUp = (e: PointerEvent) => {
+        const hadPointer = activePointers.has(e.pointerId);
+        activePointers.delete(e.pointerId);
+        const ignoreTap = wasMultiTouch || activePointers.size > 0;
+        if (activePointers.size === 0) wasMultiTouch = false;
+        if (!hadPointer || ignoreTap || contextLostRef.current) return;
+
         const dist = Math.hypot(e.clientX - startPos.x, e.clientY - startPos.y);
-        if (dist >= 6) return; // Ignore drag operations
+        if (dist >= 6) return; // Ignore drag/orbit operations
 
         const rect = container.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
@@ -983,6 +1078,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         const intersects = raycaster.intersectObjects(visibleMeshes, false);
 
         if (intersects.length > 0 && intersects[0].point) {
+          ensureHeavyDictionariesLoaded();
           // Always pick through translucent outer skin to hit internal structures first
           const nonSkinHit = intersects.find((i) => i.object.userData.layer !== 'skin');
           let hit = nonSkinHit || intersects[0];
@@ -1015,11 +1111,12 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         }
 
         onSelectPartRef.current(null);
-        requestFrames(30);
+        requestFrames(20);
       };
 
       canvas.addEventListener('pointerdown', handlePointerDown);
       canvas.addEventListener('pointerup', handlePointerUp);
+      canvas.addEventListener('pointercancel', handlePointerCancel);
 
       const handleResize = () => {
         if (contextLostRef.current || !container || !renderer || !camera) return;
@@ -1042,23 +1139,25 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       const resizeObserver = new ResizeObserver(handleResize);
       resizeObserver.observe(container);
 
-      // High-performance continuous & demand-aware animation loop (maintains 60 FPS)
+      // True demand-driven animation loop: sleeps cleanly at 0% CPU/GPU whenever nothing is moving
       let animFrameId: number | null = null;
       let disposed = false;
+
       const animate = () => {
-        if (disposed || contextLostRef.current) {
-          animFrameId = null;
-          return;
-        }
-        animFrameId = requestAnimationFrame(animate);
+        animFrameId = null;
+        if (disposed || contextLostRef.current) return;
+
         const controlsObj = controlsRef.current;
         const cameraObj = cameraRef.current;
         let needsRender = isRotatingRef.current;
+        let keepLoopAlive = isRotatingRef.current;
+
         if (cameraAnimRef.current && controlsObj && cameraObj) {
           const anim = cameraAnimRef.current;
           controlsObj.target.lerp(anim.targetLook, 0.14);
           cameraObj.position.lerp(anim.targetPos, 0.14);
           needsRender = true;
+          keepLoopAlive = true;
           if (
             controlsObj.target.distanceTo(anim.targetLook) < 0.004 &&
             cameraObj.position.distanceTo(anim.targetPos) < 0.004
@@ -1072,17 +1171,30 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           controlsObj.autoRotate = isRotatingRef.current;
           if (controlsObj.update()) {
             needsRender = true;
+            keepLoopAlive = true;
           }
         }
         if (framesToRenderRef.current > 0) {
           needsRender = true;
           framesToRenderRef.current--;
+          if (framesToRenderRef.current > 0) keepLoopAlive = true;
         }
         if (needsRender && rendererRef.current && sceneRef.current && cameraRef.current) {
           rendererRef.current.render(sceneRef.current, cameraRef.current);
           scheduleUpdateLabels();
         }
+        if (keepLoopAlive && !disposed && !contextLostRef.current) {
+          animFrameId = requestAnimationFrame(animate);
+        }
       };
+
+      const wakeRenderLoop = () => {
+        if (disposed || contextLostRef.current) return;
+        if (animFrameId === null) {
+          animFrameId = requestAnimationFrame(animate);
+        }
+      };
+      wakeRenderLoopRef.current = wakeRenderLoop;
 
       const handleContextLost = (e: Event) => {
         e.preventDefault();
@@ -1100,10 +1212,8 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         setContextLost(false);
         setWebglError(null);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-        requestFrames(60);
-        if (animFrameId === null && !disposed) {
-          animate();
-        }
+        requestFrames(30);
+        wakeRenderLoop();
         if (sceneRef.current && cameraRef.current) {
           renderer.render(sceneRef.current, cameraRef.current);
         }
@@ -1113,10 +1223,13 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       canvas.addEventListener('webglcontextlost', handleContextLost, false);
       canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
-      animate();
+      // Draw initial frame then sleep until user interacts
+      framesToRenderRef.current = 2;
+      wakeRenderLoop();
 
       return () => {
         disposed = true;
+        wakeRenderLoopRef.current = null;
         if (animFrameId !== null) {
           cancelAnimationFrame(animFrameId);
           animFrameId = null;
@@ -1125,9 +1238,14 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           cancelAnimationFrame(labelRafRef.current);
           labelRafRef.current = null;
         }
+        if (labelTrailingTimerRef.current !== null) {
+          clearTimeout(labelTrailingTimerRef.current);
+          labelTrailingTimerRef.current = null;
+        }
         resizeObserver.disconnect();
         canvas.removeEventListener('pointerdown', handlePointerDown);
         canvas.removeEventListener('pointerup', handlePointerUp);
+        canvas.removeEventListener('pointercancel', handlePointerCancel);
         canvas.removeEventListener('webglcontextlost', handleContextLost);
         canvas.removeEventListener('webglcontextrestored', handleContextRestored);
         controls.removeEventListener('change', handleControlsChange);
@@ -1379,15 +1497,12 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         const loadFemaleAtlas = async () => {
           try {
             if (femaleCatalogListRef.current.length === 0) {
-              const catRes = await safeFetchJson<FemaleCatalogEntry[]>('/models/female/catalog.json', {
-                timeoutMs: 12000,
-                signal: catalogController.signal,
-              });
-              if (catRes.ok && Array.isArray(catRes.data)) {
+              const catData = await loadFemaleCatalog();
+              if (Array.isArray(catData)) {
                 if (!isMounted || sessionId !== maleSessionIdRef.current) return;
-                femaleCatalogListRef.current = catRes.data;
+                femaleCatalogListRef.current = catData;
                 const map = new Map<string, FemaleCatalogEntry>();
-                catRes.data.forEach((entry) => map.set(entry.key, entry));
+                catData.forEach((entry) => map.set(entry.key, entry));
                 femaleCatalogRef.current = map;
               }
             }
@@ -1527,6 +1642,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                 const match = meshesRef.current.find((m) => m.name === pending.id);
                 if (match) {
                   pendingFocusRef.current = null;
+                  ensureHeavyDictionariesLoaded();
                   const resolvedLayer = (match.userData.layer as AnatomicalLayerKey) || pending.layer || 'organs';
                   onSelectPartRef.current(getPartDossierInfoRef.current(match.name, resolvedLayer));
                   animateCameraToMeshRef.current(match);
@@ -1600,7 +1716,33 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         mesh.position.copy(origPos).addScaledVector(radDir, prog * 0.42 * layerMul);
       };
 
-      const loadLayerWithFallback = (layerConfig: (typeof LAYER_CONFIGS)[0], targetUrl: string) => {
+      // Load Male layers SEQUENTIALLY (one GLB at a time) so Draco decoding never freezes mobile phones
+      let cancelled = false;
+      const loadQueue = [...toLoad];
+      const runNextInQueue = () => {
+        if (cancelled || sessionId !== maleSessionIdRef.current || bodySexRef.current !== 'male') return;
+        const nextConfig = loadQueue.shift();
+        if (!nextConfig) return;
+        // Skip if already loaded or currently loading from another render
+        if (
+          loadedMaleLayersRef.current.has(nextConfig.id) ||
+          loadingMaleLayersRef.current.has(nextConfig.id) ||
+          !activeLayersRef.current[nextConfig.id]
+        ) {
+          runNextInQueue();
+          return;
+        }
+        loadLayerWithFallback(nextConfig, nextConfig.file, () => {
+          // Yield to the browser between GLB decodes so touch & scroll stay silky smooth
+          setTimeout(runNextInQueue, 40);
+        });
+      };
+
+      const loadLayerWithFallback = (
+        layerConfig: (typeof LAYER_CONFIGS)[0],
+        targetUrl: string,
+        onDone: () => void
+      ) => {
         loadingMaleLayersRef.current.add(layerConfig.id);
         onStatusUpdate?.(`Loading ${layerConfig.name}...`);
 
@@ -1610,6 +1752,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             if (sessionId !== maleSessionIdRef.current || bodySexRef.current !== 'male') {
               loadingMaleLayersRef.current.delete(layerConfig.id);
               disposeObject3D(gltf.scene);
+              onDone();
               return;
             }
 
@@ -1694,8 +1837,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             ).length;
             setTotalLayersCount(nowActiveTotal);
             setLoadedLayersCount(nowLoadedActive);
-            requestFrames(45);
-            triggerRender();
+            requestFrames(10);
 
             onStatusUpdate?.(
               `Male Body: ${nowLoadedActive} of ${nowActiveTotal} selected systems loaded (${meshesRef.current.length} structures in memory).`
@@ -1709,52 +1851,57 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
               if (match) {
                 pendingFocusRef.current = null;
                 match.visible = true;
+                ensureHeavyDictionariesLoaded();
                 const resolvedLayer = (match.userData.layer as AnatomicalLayerKey) || pending.layer || layerConfig.id;
                 const dossierName = (match.userData.originalName as string) || match.name;
                 onSelectPartRef.current(getPartDossierInfoRef.current(dossierName, resolvedLayer));
                 animateCameraToMeshRef.current(match);
               }
             }
+            onDone();
           },
           undefined,
           (err) => {
             if (layerConfig.id === 'skeleton' && targetUrl === '/models/skeletal.glb') {
               console.log('Falling back to /models/skeleton.glb');
-              loadLayerWithFallback(layerConfig, '/models/skeleton.glb');
+              loadLayerWithFallback(layerConfig, '/models/skeleton.glb', onDone);
             } else {
               loadingMaleLayersRef.current.delete(layerConfig.id);
               console.warn(`Layer ${layerConfig.id} warning:`, err);
+              onDone();
             }
           }
         );
       };
 
-      toLoad.forEach((layerConfig) => {
-        loadLayerWithFallback(layerConfig, layerConfig.file);
-      });
-    }, [bodySex, activeLayers, onStatusUpdate, triggerRender, requestFrames, viewportNonce]);
+      runNextInQueue();
+      return () => {
+        cancelled = true;
+      };
+    }, [bodySex, activeLayers, onStatusUpdate, triggerRender, requestFrames, viewportNonce, ensureHeavyDictionariesLoaded]);
 
-    // Handle Exploded View separation (clean outward translation)
+    // Handle Exploded View separation (batched smoothly via rAF)
     useEffect(() => {
-      meshesRef.current.forEach((mesh) => {
-        const origPos = meshInitialPositionsRef.current.get(mesh);
-        if (!origPos) return;
+      if (meshesRef.current.length === 0) return;
+      const rafId = requestAnimationFrame(() => {
+        meshesRef.current.forEach((mesh) => {
+          const origPos = meshInitialPositionsRef.current.get(mesh);
+          if (!origPos) return;
 
-        if (explodedProgress <= 0.001) {
-          mesh.position.copy(origPos);
-        } else {
-          const radDir = meshWorldRadialDirRef.current.get(mesh) || new THREE.Vector3(1, 0, 0);
-          const layerId = (mesh.userData.layer as AnatomicalLayerKey) || 'skeleton';
-
-          // Multiplier by layer depth: muscles float furthest, viscera mid, skeleton core
-          const layerMul = layerId === 'muscles' ? 1.5 : layerId === 'organs' ? 1.0 : 0.55;
-          const separationDist = explodedProgress * 0.42 * layerMul;
-
-          mesh.position.copy(origPos).addScaledVector(radDir, separationDist);
-        }
+          if (explodedProgress <= 0.001) {
+            mesh.position.copy(origPos);
+          } else {
+            const radDir = meshWorldRadialDirRef.current.get(mesh) || new THREE.Vector3(1, 0, 0);
+            const layerId = (mesh.userData.layer as AnatomicalLayerKey) || 'skeleton';
+            const layerMul = layerId === 'muscles' ? 1.5 : layerId === 'organs' ? 1.0 : 0.55;
+            const separationDist = explodedProgress * 0.42 * layerMul;
+            mesh.position.copy(origPos).addScaledVector(radDir, separationDist);
+          }
+        });
+        requestFrames(3);
       });
-      triggerRender();
-    }, [explodedProgress, triggerRender]);
+      return () => cancelAnimationFrame(rafId);
+    }, [explodedProgress, requestFrames]);
 
     // Handle System Selection Focus (e.g. skeletal system framing)
     useEffect(() => {
@@ -2030,19 +2177,20 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
       <div
         ref={containerRef}
         id="viewer"
-        className="relative w-full h-[420px] sm:h-[520px] md:h-[650px] rounded-xl overflow-hidden bg-[#080d16] border border-zinc-300 shadow-md select-none touch-none"
+        className="relative w-full h-[340px] sm:h-[480px] md:h-[600px] rounded-xl overflow-hidden bg-[#080d16] border border-zinc-300 shadow-md select-none touch-pan-y"
       >
-        {/* Top Bar: Floating Toolbar + System Status Pill (Flex row prevents overlap at any width) */}
-        <div className="absolute top-2.5 left-2.5 right-2.5 z-30 flex items-center justify-between gap-2 pointer-events-none">
+        {/* Top Bar: Stacked on narrow phones so toolbar & status pill NEVER collide */}
+        <div className="absolute top-2 left-2 right-2 sm:top-2.5 sm:left-2.5 sm:right-2.5 z-30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 pointer-events-none">
           <div
             id="toolbar"
-            className="flex items-center gap-1 bg-[#111a28]/95 backdrop-blur-md px-1.5 py-1 rounded-lg border border-[#29374a] shadow-lg pointer-events-auto min-w-0 overflow-x-auto"
+            className="flex items-center gap-1 bg-[#111a28]/95 px-1.5 py-1 rounded-lg border border-[#29374a] shadow-lg pointer-events-auto max-w-full min-w-0 overflow-x-auto no-scrollbar"
           >
           <button
             id="zoomIn"
             onClick={zoomIn}
-            className="px-1.5 xl:px-2 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] min-w-[34px] xl:px-2 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 whitespace-nowrap"
             title="Zoom In"
+            aria-label="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Zoom</span>
@@ -2051,8 +2199,9 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           <button
             id="zoomOut"
             onClick={zoomOut}
-            className="px-1.5 xl:px-2 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] min-w-[34px] xl:px-2 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 whitespace-nowrap"
             title="Zoom Out"
+            aria-label="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Out</span>
@@ -2061,10 +2210,11 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           <button
             id="rotate"
             onClick={toggleRotate}
-            className={`px-1.5 xl:px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
+            className={`px-2 py-1.5 min-h-[34px] min-w-[34px] rounded text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
               isRotating ? 'bg-[#0879bd] text-white ring-1 ring-sky-400' : 'bg-[#1c2b40] hover:bg-[#285078] text-white'
             }`}
             title="Toggle 360 Turntable Orbit"
+            aria-label="Toggle Rotate"
           >
             <RotateCw className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Rotate</span>
@@ -2073,8 +2223,9 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           <button
             id="reset"
             onClick={resetCameraView}
-            className="px-1.5 xl:px-2 py-1 bg-[#1c2b40] hover:bg-[#285078] text-white rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] min-w-[34px] bg-[#1c2b40] hover:bg-[#285078] text-white rounded text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 whitespace-nowrap"
             title="Reset Camera Center"
+            aria-label="Reset View"
           >
             <Crosshair className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Reset</span>
@@ -2085,81 +2236,82 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           {/* Camera View Angle Presets */}
           <button
             onClick={() => setCameraView('front')}
-            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
             title="Coronal Anterior View [1]"
           >
             Front
           </button>
           <button
             onClick={() => setCameraView('side')}
-            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
             title="Sagittal Lateral View [3]"
           >
             Side
           </button>
           <button
             onClick={() => setCameraView('top')}
-            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            className="hidden sm:inline-flex items-center px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
             title="Axial Superior View [7]"
           >
             Top
           </button>
           <button
             onClick={() => setCameraView('back')}
-            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            className="px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
             title="Posterior View [9]"
           >
             Back
           </button>
           <button
             onClick={() => setCameraView('perspective')}
-            className="px-1.5 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
+            className="hidden sm:inline-flex items-center px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-white rounded text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap"
             title="3/4 Perspective Isometric View"
           >
             3D
           </button>
 
-          <div className="h-4 w-px bg-[#29374a] mx-0.5 shrink-0" />
+          <div className="hidden sm:block h-4 w-px bg-[#29374a] mx-0.5 shrink-0" />
 
-          {/* Keyboard Hotkeys Cheat Sheet */}
+          {/* Keyboard Hotkeys Cheat Sheet (desktop/tablet only) */}
           <button
             onClick={() => setShowShortcutsModal(true)}
-            className="px-1.5 xl:px-2 py-1 bg-[#1c2b40] hover:bg-[#0879bd] text-amber-300 hover:text-white rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+            className="hidden sm:flex px-2 py-1.5 min-h-[34px] bg-[#1c2b40] hover:bg-[#0879bd] text-amber-300 hover:text-white rounded text-[11px] font-semibold items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
             title="3D Navigation & Keyboard Shortcuts"
           >
             <Keyboard className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Keys</span>
           </button>
 
-          <div className="h-4 w-px bg-[#29374a] mx-0.5 shrink-0" />
+          <div className="hidden sm:block h-4 w-px bg-[#29374a] mx-0.5 shrink-0" />
 
           {/* Toggle Anatomical Part Names / Labels */}
           <button
             onClick={togglePartLabels}
-            className={`px-1.5 xl:px-2 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
+            className={`px-2 py-1.5 min-h-[34px] min-w-[34px] rounded text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 whitespace-nowrap ${
               showPartLabels
                 ? 'bg-sky-600 hover:bg-sky-500 text-white shadow-xs'
                 : 'bg-[#1c2b40] hover:bg-[#253954] text-zinc-300 hover:text-white'
             }`}
             title="Toggle Anatomical Part Names & Labels [L]"
+            aria-label="Toggle Part Labels"
           >
             <Tag className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Labels: {showPartLabels ? 'ON' : 'OFF'}</span>
           </button>
           </div>
 
-          {/* Top Right System Status Pill */}
-          <div className="shrink-0 pointer-events-none">
-            <div className="bg-[#111a28]/95 backdrop-blur-md px-2.5 py-1 rounded-lg border border-[#29374a] shadow-sm flex items-center gap-1.5 sm:gap-2 text-xs text-white whitespace-nowrap">
+          {/* System Status Pill */}
+          <div className="shrink-0 pointer-events-none self-start sm:self-auto">
+            <div className="bg-[#111a28]/95 px-2.5 py-1 rounded-lg border border-[#29374a] shadow-sm flex items-center gap-1.5 sm:gap-2 text-xs text-white whitespace-nowrap">
               <span
-                className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
+                className={`w-2 h-2 rounded-full shrink-0 ${
                   bodySex === 'female' ? 'bg-rose-400' : 'bg-emerald-400'
                 }`}
               />
               <span className="font-mono text-[10px] sm:text-[11px]">
                 {loadedLayersCount < totalLayersCount
                   ? `Loading (${loadedLayersCount}/${totalLayersCount})`
-                  : `${bodySex === 'female' ? 'Female' : 'Male'} · ${loadedLayersCount} Systems Active`}
+                  : `${bodySex === 'female' ? 'Female' : 'Male'} · ${loadedLayersCount} Systems`}
               </span>
             </div>
           </div>
@@ -2167,7 +2319,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
 
         {/* Unhide All Pill (shown whenever >= 1 structure is hidden/peeled) */}
         {hiddenCount > 0 && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+          <div className="absolute top-20 sm:top-14 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
             <button
               type="button"
               onClick={unhideAll}
@@ -2187,7 +2339,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
             aria-label="Selected structure actions"
             className="absolute bottom-11 left-1/2 -translate-x-1/2 z-30 pointer-events-auto max-w-[94%]"
           >
-            <div className="flex items-center gap-1 bg-[#0f172a]/95 backdrop-blur-md px-2 py-1.5 rounded-full border border-sky-400/40 shadow-2xl text-white">
+            <div className="flex items-center gap-1 bg-[#0f172a]/95 px-2 py-1.5 rounded-full border border-sky-400/40 shadow-xl text-white">
               <span className="hidden sm:inline text-[11px] font-bold text-sky-300 max-w-[130px] truncate pl-1.5 pr-1 border-r border-slate-700">
                 {selectedPart.name}
               </span>
@@ -2243,27 +2395,33 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
           </div>
         )}
 
-        {/* Floating Instructions Overlay */}
-        <div
-          id="instructions"
-          className="absolute bottom-2.5 left-2.5 z-20 text-[#b6c5d7] text-[10px] sm:text-[11px] bg-[#0a111c]/85 backdrop-blur-md px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-[#29374a] pointer-events-none max-w-[280px] sm:max-w-none"
-        >
-          <span className="hidden sm:inline">Drag: Rotate | Scroll: Zoom | H: Hide | Shift+H: Isolate | Alt+H: Unhide | Click: Select</span>
-          <span className="sm:hidden">Drag: Rotate | Pinch: Zoom | Tap: Select anatomy</span>
-        </div>
+        {/* Bottom Bar: Flex layout prevents hint text and percentage from ever overlapping */}
+        <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 flex items-end justify-between gap-2 pointer-events-none">
+          <div
+            id="instructions"
+            className="text-[#b6c5d7] text-[10px] sm:text-[11px] bg-[#0a111c]/90 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-[#29374a] min-w-0 truncate"
+          >
+            <span className="hidden sm:inline">Drag: Rotate | Scroll: Zoom | H: Hide | Shift+H: Isolate | Alt+H: Unhide | Click: Select</span>
+            <span className="sm:hidden">Drag · Pinch · Tap part</span>
+          </div>
 
-        {/* Bottom Right Exploded View Quick Indicator */}
-        <div className="absolute bottom-2.5 right-2.5 z-20 pointer-events-none">
-          <div className="bg-[#111a28]/95 backdrop-blur-md px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg border border-[#29374a] text-[10px] sm:text-[11px] font-mono text-zinc-300">
-            {explodedProgress > 0.05
-              ? `Exploded: ${Math.round(explodedProgress * 100)}%`
-              : 'Assembled Body (0%)'}
+          <div className="shrink-0 bg-[#111a28]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-[#29374a] text-[10px] sm:text-[11px] font-mono text-zinc-300 whitespace-nowrap">
+            <span className="hidden sm:inline">
+              {explodedProgress > 0.05
+                ? `Exploded: ${Math.round(explodedProgress * 100)}%`
+                : 'Assembled Body (0%)'}
+            </span>
+            <span className="sm:hidden">
+              {explodedProgress > 0.05
+                ? `Exploded ${Math.round(explodedProgress * 100)}%`
+                : 'Assembled 0%'}
+            </span>
           </div>
         </div>
 
         {/* 3D Spatial Keyboard Shortcuts & Cheat Sheet Modal */}
         {showShortcutsModal && (
-          <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+          <div className="absolute inset-0 z-50 bg-black/85 flex items-center justify-center p-3 sm:p-5">
             <div className="bg-[#0f172a] border border-zinc-700 rounded-xl p-4 sm:p-5 max-w-lg w-full max-h-[92vh] overflow-y-auto text-white shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -2353,10 +2511,11 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                   top: `${lbl.y}px`,
                   transform: 'translate(-50%, -100%) translateY(-6px)',
                 }}
-                className="pointer-events-auto transition-transform duration-75 hover:scale-105"
+                className="pointer-events-auto"
               >
                 <button
                   onClick={() => {
+                    ensureHeavyDictionariesLoaded();
                     const dossier = getPartDossierInfo(lbl.id, lbl.layer);
                     onSelectPartRef.current(dossier);
                     const match = meshesRef.current.find(
@@ -2367,18 +2526,18 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
                     }
                     requestFrames(60);
                   }}
-                  className={`group flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium shadow-md border backdrop-blur-xs transition-all cursor-pointer ${
+                  className={`group flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium shadow-md border transition-colors cursor-pointer ${
                     lbl.isSelected
                       ? 'bg-amber-400 text-black border-amber-300 font-bold scale-105 ring-2 ring-amber-400/50'
-                      : 'bg-[#0f172a]/90 text-zinc-200 border-zinc-700/80 hover:border-sky-400 hover:text-white hover:bg-[#1e293b]'
+                      : 'bg-[#0f172a]/95 text-zinc-200 border-zinc-700/80 hover:border-sky-400 hover:text-white hover:bg-[#1e293b]'
                   }`}
                   title={`Inspect ${lbl.name} (${lbl.layer})`}
                 >
                   <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: lbl.color }}
                   />
-                  <span className="truncate max-w-[110px] sm:max-w-[160px]">{lbl.name}</span>
+                  <span className="truncate max-w-[96px] sm:max-w-[160px]">{lbl.name}</span>
                 </button>
                 {/* Pointer pin anchor */}
                 <div
@@ -2394,7 +2553,7 @@ export const AnatomyCanvas3D = forwardRef<AnatomyCanvas3DHandle, AnatomyCanvas3D
         {(contextLost || webglError) && (
           <div
             role="alert"
-            className="absolute inset-0 z-40 bg-[#080d16]/95 backdrop-blur-md flex items-center justify-center p-4"
+            className="absolute inset-0 z-40 bg-[#080d16]/95 flex items-center justify-center p-4"
           >
             <div className="max-w-md w-full rounded-2xl border border-slate-700 bg-slate-900 p-6 text-white shadow-2xl space-y-4 text-center">
               <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">

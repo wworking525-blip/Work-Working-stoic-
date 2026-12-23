@@ -2,16 +2,21 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { safeFetchJson } from './safeFetch';
 import { safeGetStorageItem, safeSetStorageItem } from './userStore';
 
-// Environment credentials with fallback placeholders
-const SUPABASE_URL =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) ||
-  (typeof process !== 'undefined' && process.env?.SUPABASE_URL) ||
-  'https://hkmvmsjovkwhlpxvzkou.supabase.co';
+// Environment credentials (accepts sb_publishable_... or legacy eyJ... anon key)
+// Never put a secret / service_role key in VITE_* variables.
+function readEnvVar(viteKey: string, nodeKey: string): string {
+  const fromVite =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env as Record<string, string | undefined>)[viteKey]
+      : undefined;
+  if (typeof fromVite === 'string' && fromVite.trim()) return fromVite.trim();
+  const fromNode = typeof process !== 'undefined' && process.env ? process.env[nodeKey] : undefined;
+  if (typeof fromNode === 'string' && fromNode.trim()) return fromNode.trim();
+  return '';
+}
 
-const SUPABASE_ANON_KEY =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) ||
-  (typeof process !== 'undefined' && process.env?.SUPABASE_ANON_KEY) ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhrbXZtc2pvdmt3aGxweHZ6a291Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDk4NTYwMDAsImV4cCI6MjAyNTQzMjAwMH0.placeholder';
+const SUPABASE_URL = readEnvVar('VITE_SUPABASE_URL', 'SUPABASE_URL');
+const SUPABASE_ANON_KEY = readEnvVar('VITE_SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY');
 
 export interface SupabaseStudyNote {
   id: string;
@@ -28,6 +33,7 @@ export interface SupabaseStudyNote {
 
 export interface SupabaseQuizRecord {
   id: string;
+  attempt_id?: string;
   topic: string;
   system: string;
   score: number;
@@ -55,12 +61,26 @@ export interface SupabaseStatus {
 }
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    SUPABASE_URL &&
-      SUPABASE_ANON_KEY &&
-      !SUPABASE_ANON_KEY.includes('placeholder') &&
-      !SUPABASE_URL.includes('placeholder')
-  );
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  const lowerUrl = SUPABASE_URL.toLowerCase();
+  const lowerKey = SUPABASE_ANON_KEY.toLowerCase();
+  if (
+    lowerUrl.includes('placeholder') ||
+    lowerUrl.includes('your_project_ref') ||
+    !lowerUrl.startsWith('http')
+  ) {
+    return false;
+  }
+  if (lowerKey.includes('placeholder') || lowerKey.includes('your_supabase')) {
+    return false;
+  }
+  return SUPABASE_ANON_KEY.length >= 20;
+}
+
+export function getSupabaseKeyFormat(): 'publishable' | 'legacy_anon' | 'missing' {
+  if (!isSupabaseConfigured()) return 'missing';
+  if (SUPABASE_ANON_KEY.startsWith('sb_publishable_')) return 'publishable';
+  return 'legacy_anon';
 }
 
 // Global Supabase Client
@@ -76,6 +96,7 @@ export function getSupabaseClient(): SupabaseClient | null {
       auth: {
         persistSession: isBrowser,
         autoRefreshToken: isBrowser,
+        detectSessionInUrl: isBrowser,
       },
     });
   } catch (err) {
@@ -132,9 +153,9 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatus> {
     const client = getSupabaseClient();
     if (!client) throw new Error('Client unavailable');
 
-    // Quick lightweight ping
-    const { error } = await client.from('study_notes').select('id').limit(1);
-    if (error && error.code !== 'PGRST116') {
+    // Use Auth getSession() locally first so guests never trigger failing table calls on startup
+    const { error } = await client.auth.getSession();
+    if (error) {
       return {
         isConfigured: true,
         connected: false,
@@ -191,18 +212,21 @@ export async function fetchSupabaseNotes(): Promise<SupabaseStudyNote[]> {
     }
   }
 
-  // 2. Try direct Supabase client
+  // 2. Try direct Supabase client only when authenticated so guests avoid RLS errors
   try {
     const client = getSupabaseClient();
     if (client) {
-      const { data, error } = await client
-        .from('study_notes')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data: sessionData } = await client.auth.getSession();
+      if (sessionData.session?.user) {
+        const { data, error } = await client
+          .from('study_notes')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      if (!error && data && data.length > 0) {
-        safeSetItem(STORAGE_KEYS.NOTES, JSON.stringify(data));
-        return data as SupabaseStudyNote[];
+        if (!error && data && data.length > 0) {
+          safeSetItem(STORAGE_KEYS.NOTES, JSON.stringify(data));
+          return data as SupabaseStudyNote[];
+        }
       }
     }
   } catch {
@@ -249,11 +273,14 @@ export async function saveSupabaseNote(note: Partial<SupabaseStudyNote>): Promis
     }
   }
 
-  // 3. Try direct Supabase upsert
+  // 3. Try direct Supabase upsert only when signed in with Supabase Auth
   try {
     const client = getSupabaseClient();
     if (client) {
-      await client.from('study_notes').upsert(newNote);
+      const { data: sessionData } = await client.auth.getSession();
+      if (sessionData.session?.user) {
+        await client.from('study_notes').upsert(newNote);
+      }
     }
   } catch {
     // Ignore error in offline mode
@@ -282,11 +309,14 @@ export async function deleteSupabaseNote(id: string): Promise<boolean> {
     }
   }
 
-  // Supabase delete
+  // Supabase delete (only when authenticated)
   try {
     const client = getSupabaseClient();
     if (client) {
-      await client.from('study_notes').delete().eq('id', id);
+      const { data: sessionData } = await client.auth.getSession();
+      if (sessionData.session?.user) {
+        await client.from('study_notes').delete().eq('id', id);
+      }
     }
   } catch {
     // ignore
@@ -299,18 +329,26 @@ export async function deleteSupabaseNote(id: string): Promise<boolean> {
 // QUIZ ATTEMPTS API (Supabase + Local Cache)
 // ==========================================
 
-export async function recordSupabaseQuiz(record: Omit<SupabaseQuizRecord, 'id' | 'created_at'>): Promise<SupabaseQuizRecord> {
+export async function recordSupabaseQuiz(
+  record: Omit<SupabaseQuizRecord, 'id' | 'created_at'>
+): Promise<SupabaseQuizRecord> {
+  const attemptId =
+    record.attempt_id || `qz-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
   const newRecord: SupabaseQuizRecord = {
-    id: `qz-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    id: attemptId,
+    attempt_id: attemptId,
     ...record,
     created_at: new Date().toISOString(),
   };
 
-  // Safe storage
+  // Safe append-only local storage (dedupe strictly by attempt_id so older scores never wipe)
   const existing = safeParseArray<SupabaseQuizRecord>(safeGetItem(STORAGE_KEYS.QUIZZES));
-  safeSetItem(STORAGE_KEYS.QUIZZES, JSON.stringify([newRecord, ...existing].slice(0, 100)));
+  const merged = existing.some((r) => (r.attempt_id || r.id) === attemptId)
+    ? existing
+    : [newRecord, ...existing];
+  safeSetItem(STORAGE_KEYS.QUIZZES, JSON.stringify(merged.slice(0, 200)));
 
-  // Backend proxy
+  // Backend proxy (existing Firebase flow — kept untouched)
   if (typeof window !== 'undefined') {
     const authHeaders = await getBrowserAuthHeaders();
     if (authHeaders.Authorization) {
@@ -323,14 +361,23 @@ export async function recordSupabaseQuiz(record: Omit<SupabaseQuizRecord, 'id' |
     }
   }
 
-  // Supabase direct
-  try {
-    const client = getSupabaseClient();
-    if (client) {
-      await client.from('quiz_attempts').insert(newRecord);
+  // Queue into reinstall-proof Supabase outbox when running in browser
+  if (typeof window !== 'undefined') {
+    try {
+      const { queueQuizAttempt } = await import('./cloudSync');
+      await queueQuizAttempt({
+        attempt_id: attemptId,
+        topic: newRecord.topic,
+        system_tag: newRecord.system || 'general',
+        score: newRecord.score,
+        total_questions: newRecord.total_questions,
+        percentage: newRecord.percentage,
+        details: newRecord.details || {},
+        completed_at: newRecord.created_at!,
+      });
+    } catch {
+      // Safe local fallback already saved above
     }
-  } catch {
-    // ignore
   }
 
   return newRecord;

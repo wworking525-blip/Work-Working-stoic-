@@ -55,6 +55,16 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
 
   const [supabaseConnected, setSupabaseConnected] = useState<boolean>(true);
 
+  // Close cleanly with Escape key
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
+
   // Sync with Supabase on open
   useEffect(() => {
     if (!isOpen) return;
@@ -186,7 +196,7 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
       <div className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[85vh] overflow-hidden">
         {/* Header */}
         <div className="p-5 md:p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4 bg-slate-50/50 dark:bg-slate-950/50">
@@ -196,17 +206,17 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
                 <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-1.3l-.85-.6A4.997 4.997 0 017 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z" />
               </svg>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <h3 className="font-extrabold text-base md:text-lg text-slate-900 dark:text-white leading-tight">
                   Google Notes &amp; Keep Sync
                 </h3>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 ${
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   isAuthenticated
                     ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800'
                     : 'bg-zinc-100 text-zinc-700 border-zinc-300'
                 }`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${isAuthenticated ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isAuthenticated ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
                   <span>{isAuthenticated ? 'Cloud Sync' : 'Local session'}</span>
                 </span>
               </div>
@@ -218,18 +228,18 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={handleSyncGoogleKeep}
               disabled={isSyncing}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2.5 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               title="Sync with Google Keep"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-amber-500' : ''}`} />
             </button>
             <button
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2.5 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               aria-label="Close Google Notes modal"
             >
               <X className="w-4 h-4" />
@@ -239,26 +249,26 @@ export const GoogleNotesModal: React.FC<GoogleNotesModalProps> = ({
 
         {/* Toolbar: Search, Category Filter, and Add Note */}
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative flex-1 min-w-[200px] w-full">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search your Google clinical notes..."
-              className="w-full text-xs pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              className="w-full text-sm sm:text-xs pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs w-full">
             {categories.map((cat) => (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-2.5 py-1 rounded-lg font-semibold capitalize transition-colors ${
+                className={`px-3 py-1.5 min-h-[34px] rounded-lg font-semibold capitalize transition-colors whitespace-nowrap cursor-pointer ${
                   selectedCategory === cat
                     ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
-                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    : 'text-slate-600 bg-slate-50 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {cat}

@@ -44,7 +44,7 @@ export const NeuroRootDrawer: React.FC<NeuroRootDrawerProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex justify-end">
+    <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
       <div className="w-full max-w-md bg-white h-full shadow-2xl border-l border-zinc-200 flex flex-col">
         <div className="p-4 border-b border-zinc-200 flex items-center justify-between gap-2 bg-zinc-50">
           <div className="flex items-center gap-2">

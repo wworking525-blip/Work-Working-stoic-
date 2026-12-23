@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   HelpCircle,
   Sparkles,
@@ -291,6 +291,11 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
     }
   }, [answeredCount, questions.length, correctCount, accuracyPercent, activeSourceName]);
 
+  const evidenceChecks = useMemo(
+    () => questions.map((q) => verifyEvidenceInText(activeMaterial, q.evidence)),
+    [activeMaterial, questions]
+  );
+
   const filteredQuestions = questions.filter((q, idx) => {
     if (filterView === 'missed') {
       const chosen = userAnswers[idx];
@@ -349,7 +354,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition-colors shadow-sm disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{uploading ? 'Reading File...' : 'Upload Notes / PDF'}</span>
@@ -357,7 +362,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
 
             <button
               onClick={() => setNotesDrawerOpen(!notesDrawerOpen)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-50 text-xs font-medium transition-colors"
+              className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg border border-zinc-300 hover:border-black text-zinc-800 hover:bg-zinc-50 text-xs font-medium transition-colors cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5" />
               <span>{notesDrawerOpen ? 'Hide Notes' : 'Paste / Edit Notes'}</span>
@@ -386,7 +391,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
         {uploadProgress && (
           <div className="p-2.5 rounded-lg bg-zinc-100 border border-zinc-200 flex items-center justify-between text-xs font-mono text-zinc-800">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-black animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-black" />
               <span>{uploadProgress}</span>
             </div>
             <span className="text-[11px] text-zinc-500">PDF &amp; Text Parser Active</span>
@@ -496,12 +501,12 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             {/* Question Count Selector */}
             <div className="flex items-center gap-2 text-xs">
               <span className="font-bold text-zinc-700 uppercase tracking-wider text-[11px]">Count:</span>
-              <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg border border-zinc-200">
+              <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200">
                 {[10, 25, 50].map((cnt) => (
                   <button
                     key={cnt}
                     onClick={() => setQuestionCount(cnt)}
-                    className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${
+                    className={`px-3.5 py-2 min-h-[36px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                       questionCount === cnt
                         ? 'bg-black text-white shadow-sm'
                         : 'text-zinc-600 hover:text-black'
@@ -518,7 +523,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setApiKeyModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-600 hover:border-black hover:text-black text-xs font-medium transition-colors"
+              className="px-3.5 py-2 min-h-[38px] rounded-lg border border-zinc-200 text-zinc-600 hover:border-black hover:text-black text-xs font-medium transition-colors cursor-pointer"
             >
               <span>{apiKeyInput ? '✓ Key Configured' : 'API Key (Optional)'}</span>
             </button>
@@ -526,7 +531,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             <button
               onClick={() => handleGenerateMCQs(50)}
               disabled={loading}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm"
+              className="flex items-center gap-1.5 px-4 py-2.5 min-h-[38px] rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm cursor-pointer"
             >
               <span>Generate 50 New MCQs</span>
             </button>
@@ -534,7 +539,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             <button
               onClick={() => handleGenerateMCQs(questionCount)}
               disabled={loading}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm"
+              className="flex items-center gap-1.5 px-4 py-2.5 min-h-[38px] rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-colors disabled:opacity-50 shadow-sm cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Generate {questionCount} MCQs</span>
@@ -602,10 +607,10 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             </div>
 
             {/* Filter Toggle */}
-            <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded border border-zinc-200">
+            <div className="flex items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200">
               <button
                 onClick={() => setFilterView('all')}
-                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                   filterView === 'all'
                     ? 'bg-black text-white'
                     : 'text-zinc-600 hover:text-black'
@@ -615,7 +620,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
               </button>
               <button
                 onClick={() => setFilterView('missed')}
-                className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                   filterView === 'missed'
                     ? 'bg-black text-white'
                     : 'text-zinc-600 hover:text-black'
@@ -662,7 +667,7 @@ export const MCQPractice: React.FC<MCQPracticeProps> = ({
             const chosenAnswer = userAnswers[originalIndex];
             const isAnswered = chosenAnswer !== undefined;
             const isCorrect = isAnswered && chosenAnswer === q.answer;
-            const evidenceCheck = verifyEvidenceInText(activeMaterial, q.evidence);
+            const evidenceCheck = evidenceChecks[originalIndex] || { verified: false, matchRatio: 0 };
 
             return (
               <div
